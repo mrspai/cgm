@@ -38,12 +38,12 @@ Operating instructions for coding agents. Read before every task.
 - **Testing & Eval:** xUnit (`Microsoft.Testing.Platform`), plus `ReferralCheck.Eval` (20-case synthetic dataset)
 
 ### Planned Layout (per `docs/PRD.md`)
-- `AppHost/` — .NET Aspire orchestrator (`MockFhirApi`, `ReferralCheck.Api`, local Ollama endpoint config)
-- `ServiceDefaults/` — Shared OpenTelemetry, health checks, service discovery, HTTP resilience
-- `MockFhirApi/` — FastEndpoints API serving synthetic FHIR R4 medications and diagnostics
-- `ReferralCheck.Api/` — Core validation API (deterministic FHIR check first, then `IChatClient` structured evaluation, plus PDL-safe audit logging)
-- `ReferralCheck.Eval/` — 20-case synthetic evaluation runner and Markdown/JSON reporter
-- `*.Tests/` — xUnit test projects
+- `src/apphost.cs` — Single-file .NET Aspire AppHost (`MockFhirApi`, `ReferralCheck.Api`, local Ollama endpoint config; no separate `AppHost` project)
+- `src/ServiceDefaults/` — Shared OpenTelemetry, health checks, service discovery, HTTP resilience
+- `src/MockFhirApi/` — FastEndpoints API serving synthetic FHIR R4 medications and diagnostics
+- `src/ReferralCheck.Api/` — Core validation API (deterministic FHIR check first, then `IChatClient` structured evaluation, plus PDL-safe audit logging)
+- `src/ReferralCheck.Eval/` — 20-case synthetic evaluation runner and Markdown/JSON reporter
+- `tests/*.Tests/` — xUnit test projects
 
 ### Commands
 - Restore: `dotnet restore`
@@ -51,7 +51,7 @@ Operating instructions for coding agents. Read before every task.
 - Test (all): `dotnet test --no-restore`
 - Test (filter): `dotnet test --no-restore -- --filter-method ...` (or `--filter-class ...`)
 - Audit packages: `dotnet list package --include-transitive --vulnerable`
-- Run full app: `aspire run` (always run via `AppHost` rather than launching APIs standalone)
+- Run full app: `aspire run` (runs `src/apphost.cs` rather than launching APIs standalone)
 
 ---
 

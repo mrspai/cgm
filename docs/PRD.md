@@ -25,11 +25,11 @@ Exact HTTP schemas, FHIR LOINC matching rules, resilience timeouts, seeded patie
 ## Architecture & Scope
 
 ### Modules
-- **AppHost (.NET Aspire):** Orchestrates `MockFhirApi` and `ReferralCheck.Api` with unified service discovery, OpenTelemetry Dashboard, and local host Ollama wiring (`qwen2.5:7b` by default, configurable endpoint/model).
-- **ServiceDefaults:** Shared OpenTelemetry tracing, metrics, health checks, service discovery, and HTTP resilience.
-- **MockFhirApi:** FastEndpoints API serving synthetic FHIR R4 `Bundle` responses for medications and observations.
-- **ReferralCheck.Api:** Core orchestration service exposing `POST /api/referrals/check` (deterministic FHIR check first, structured `IChatClient` check second, non-blocking `Degraded` fallback, and PDL-safe audit telemetry).
-- **ReferralCheck.Eval:** Standalone console app (`dotnet run --project ReferralCheck.Eval`) that runs 20 synthetic English cases over HTTP and writes Markdown + JSON evaluation reports.
+- **AppHost (`src/apphost.cs`, single-file .NET Aspire AppHost):** Orchestrates `MockFhirApi` and `ReferralCheck.Api` with unified service discovery, OpenTelemetry Dashboard, and local host Ollama wiring (`qwen2.5:7b` by default, configurable endpoint/model)—no separate `AppHost` `.csproj`.
+- **ServiceDefaults (`src/ServiceDefaults`):** Shared OpenTelemetry tracing, metrics, health checks, service discovery, and HTTP resilience.
+- **MockFhirApi (`src/MockFhirApi`):** FastEndpoints API serving synthetic FHIR R4 `Bundle` responses for medications and observations.
+- **ReferralCheck.Api (`src/ReferralCheck.Api`):** Core orchestration service exposing `POST /api/referrals/check` (deterministic FHIR check first, structured `IChatClient` check second, non-blocking `Degraded` fallback, and PDL-safe audit telemetry).
+- **ReferralCheck.Eval (`src/ReferralCheck.Eval`):** Standalone console app (`dotnet run --project src/ReferralCheck.Eval`) that runs 20 synthetic English cases over HTTP and writes Markdown + JSON evaluation reports.
 
 ### Riskiest Technical Assumption
 Whether combining deterministic FHIR R4 checks with a small structured-output LLM can accurately classify the 4 cardiology criteria on noisy, shorthand, or negated clinical text without false-positive alert fatigue, JSON schema parse failures, or unacceptable latency. The prototype tests this directly via `ReferralCheck.Eval`.
