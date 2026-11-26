@@ -14,6 +14,7 @@ Read before writing or modifying any .NET code.
 - File-scoped namespaces are mandatory (enforced as an error in `.editorconfig`).
 - Use implicit usings, primary constructors, collection expressions (`[1, 2, 3]`), and pattern matching where they improve clarity.
 - Keep `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` green—fix warnings at the source rather than suppressing them.
+- Configure `JsonStringEnumConverter` on API JSON options so domain enums (`CheckStatus`, `CompletenessCriterion`, `CriterionStatus`, `EvidenceSource`) serialize as readable strings rather than integers.
 
 ---
 
@@ -22,7 +23,9 @@ Read before writing or modifying any .NET code.
 - Call `builder.AddServiceDefaults()` early in every service's `Program.cs`, and map default health endpoints (`app.MapDefaultEndpoints()`).
 - Wire service-to-service URLs and resources in `AppHost` (`WithReference(...)`) using Aspire service discovery. Never hardcode ports, URLs, or connection strings.
 - Keep ServiceDefaults OpenTelemetry tracing, metrics, health checks, and HTTP resilience enabled.
-- Exception for long-running LLM calls: if standard HTTP resilience timeouts are too short for local Ollama inference, configure an explicit timeout/resilience pipeline on that client rather than disabling resilience globally.
+- **Resilience overrides:** `AddServiceDefaults()` registers `AddStandardResilienceHandler()` globally (10s attempt timeout, 30s total timeout, 3 retries). Do not rely on `HttpClient.Timeout` alone to override it:
+  - For the `MockFhirApi` typed HTTP client, override the resilience pipeline explicitly (`3s` attempt timeout, max `1` retry).
+  - For the LLM `IChatClient` HTTP client, disable standard retries and configure a single-attempt timeout (`30s` default, configurable) so slow inference degrades promptly instead of multiplying latency.
 - Never commit secrets; use Aspire parameters or user secrets.
 
 ---
@@ -37,7 +40,7 @@ Read before writing or modifying any .NET code.
 - **Pragmatic DDD:** Encapsulate state transitions and invariants via `private set` and domain/factory methods where behavior warrants it. Only introduce Value Objects when they carry real validation or domain logic—keep simple IDs and strings as primitives.
 - **Anti-Corruption Layer (ACL):**
   - **External HTTP (e.g., FHIR):** Use Refit (`AddRefitClient<T>()`) or typed `HttpClient` configured via ServiceDefaults so external schemas translate cleanly at the boundary.
-  - **LLM Boundary:** Consume models strictly through `Microsoft.Extensions.AI.IChatClient`. Keep prompt construction, structured JSON output schema, and fallback logic isolated inside the evaluator slice so swapping local Ollama for Acme AI Gateway is a DI change only.
+  - **LLM Boundary:** Consume models strictly through `Microsoft.Extensions.AI.IChatClient` with strict JSON structured output (`GetResponseAsync<T>` / `ChatResponseFormat.ForJsonSchema`). Keep prompt construction, structured JSON schema, and fallback logic isolated inside the evaluator slice so swapping local Ollama for Acme AI Gateway is a DI change only.
 
 ---
 
@@ -45,6 +48,7 @@ Read before writing or modifying any .NET code.
 
 - Emit structured OpenTelemetry events/metrics for correlation ID, model name, latency, input/output token counts (`ChatResponse.Usage`), criteria outcomes, and degraded/fallback status.
 - Exclude raw referral prose, patient names, and patient identifiers from logs, traces, and metrics.
+- **Query-string leak guard:** Suppress or redact `System.Net.Http.HttpClient` URL logging and keep OpenTelemetry query-string redaction enabled so `?patient={patientId}` on FHIR requests never leaks into logs or traces.
 - Use synthetic patient IDs and synthetic clinical text only.
 
 ---
@@ -53,6 +57,6 @@ Read before writing or modifying any .NET code.
 
 - **Framework:** xUnit on `Microsoft.Testing.Platform`.
 - **File layout:** Give every handler, endpoint, or validator its own dedicated test file named `{UnitUnderTest}Tests.cs`. Do not bundle unrelated units into one test file.
-- **Spec-first external tests:** Derive test expectations from `docs/PRD.md` behavior and domain contracts—never by mirroring the implementation. Verify deterministic FHIR rules, HTTP response contracts, and graceful degradation when `IChatClient` fails or times out; never assert on internal prompt wording or mock internals.
+- **Spec-first external tests:** Derive test expectations from `docs/PRD.md` and `.scratch/referral-completeness-check/spec.md`—never by mirroring the implementation. Verify deterministic FHIR rules, HTTP response contracts, PDL redaction, and graceful degradation when `IChatClient` or FHIR fails/times out; never assert on internal prompt wording or mock internals.
 - **Locale safety:** Keep test assertions independent of machine culture (`CultureInfo.InvariantCulture` or matching `CurrentCulture`).
-- **AI quality gate:** Run `ReferralCheck.Eval` against the 20-case synthetic suite to measure exact-match rate, per-criterion precision/recall, p50/p95 latency, and JSON parse failures.
+- **AI quality gate:** Run `ReferralCheck.Eval` against the 20-case synthetic suite to measure exact-match rate, per-criterion precision/recall, p50/p95 latency, and JSON parse/degraded failures.

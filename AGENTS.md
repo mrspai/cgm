@@ -33,12 +33,12 @@ Operating instructions for coding agents. Read before every task.
 ### Stack
 - **Language / SDK:** C# / .NET 11.0 (`TreatWarningsAsErrors=true`, file-scoped namespaces)
 - **APIs & Orchestration:** FastEndpoints (v7+) on ASP.NET Core, .NET Aspire (`AppHost`, `ServiceDefaults`)
-- **AI Abstraction:** `Microsoft.Extensions.AI` (`IChatClient`) backed locally by Ollama (`CommunityToolkit.Aspire.Hosting.Ollama` / `OllamaSharp`)
+- **AI Abstraction:** `Microsoft.Extensions.AI` (`IChatClient`) backed locally by host Ollama (`OllamaSharp`) with a config-only switch to an OpenAI-compatible / Acme AI Gateway API
 - **HTTP Clients:** Refit or typed `HttpClient` with ServiceDefaults resilience
 - **Testing & Eval:** xUnit (`Microsoft.Testing.Platform`), plus `ReferralCheck.Eval` (20-case synthetic dataset)
 
 ### Planned Layout (per `docs/PRD.md`)
-- `AppHost/` — .NET Aspire orchestrator (Ollama, `MockFhirApi`, `ReferralCheck.Api`)
+- `AppHost/` — .NET Aspire orchestrator (`MockFhirApi`, `ReferralCheck.Api`, local Ollama endpoint config)
 - `ServiceDefaults/` — Shared OpenTelemetry, health checks, service discovery, HTTP resilience
 - `MockFhirApi/` — FastEndpoints API serving synthetic FHIR R4 medications and diagnostics
 - `ReferralCheck.Api/` — Core validation API (deterministic FHIR check first, then `IChatClient` structured evaluation, plus PDL-safe audit logging)
@@ -49,7 +49,7 @@ Operating instructions for coding agents. Read before every task.
 - Restore: `dotnet restore`
 - Build: `dotnet build --no-restore`
 - Test (all): `dotnet test --no-restore`
-- Test (filter): `dotnet test --no-restore -- --filter-query ...` (or `--filter`)
+- Test (filter): `dotnet test --no-restore -- --filter-method ...` (or `--filter-class ...`)
 - Audit packages: `dotnet list package --include-transitive --vulnerable`
 - Run full app: `aspire run` (always run via `AppHost` rather than launching APIs standalone)
 
@@ -67,3 +67,15 @@ Operating instructions for coding agents. Read before every task.
 ## Project Learnings
 
 Append concrete, one-line rules here whenever a mistake reveals a missing guardrail ("Always use X for Y"). Prune rules that become obsolete so this file stays concise.
+
+---
+
+## Agent skills
+
+### Issue tracker
+
+Local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
