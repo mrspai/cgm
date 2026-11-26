@@ -1,0 +1,30 @@
+# Build & IDE artifacts
+bin/
+obj/
+artifacts/
+TestResults/
+*.trx
+*.binlog
+*.log
+*.user
+*.suo
+*.sln.docstates
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# Secrets & local overrides
+*.env
+appsettings.Development.json
+
+# Aspire & OS
+.aspire/
+.DS_Store
+*.rsp
+!Directory.Build.rsp
+
+# Local non-Markdown source briefs / binary doc exports
+*.docx
+

@@ -1,0 +1,34 @@
+# Top-most EditorConfig file
+root = true
+
+[*]
+indent_style = space
+indent_size = 4
+end_of_line = lf
+charset = utf-8
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+[*.cs]
+# File-scoped namespaces (mandatory repo convention)
+csharp_style_namespace_declarations = file_scoped:error
+dotnet_diagnostic.IDE0161.severity = error
+
+# Modern C# features
+csharp_prefer_simple_using_statement = true:suggestion
+csharp_style_pattern_matching = true:suggestion
+csharp_style_prefer_primary_constructors = true:suggestion
+csharp_prefer_braces = true:silent
+
+# Code style rules
+dotnet_style_qualification_for_field = false:silent
+dotnet_style_qualification_for_property = false:silent
+dotnet_style_qualification_for_method = false:silent
+dotnet_style_qualification_for_event = false:silent
+
+# Organization
+dotnet_sort_system_directives_first = true
+
+# Test files
+[*.Tests/**.cs]
+dotnet_diagnostic.xUnit1051.severity = none
