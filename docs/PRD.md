@@ -6,68 +6,67 @@ When general practitioners (GPs) send referrals to specialist clinics (e.g., car
 Before investing in a full product build, IN-01 needs a focused, 3-hour prototype and automated evaluation harness to prove whether a hybrid EHR + LLM approach can reliably detect missing referral information without causing alert fatigue or violating healthcare compliance boundaries.
 
 ## Solution
-Build a .NET Aspire-orchestrated prototype for **Cardiology referrals** that checks a draft referral before it is sent. The system enriches the referral with structured patient data from a mocked FHIR R4 API (medications and recent diagnostics) and evaluates the unstructured referral text using a local LLM via Ollama.
+Build a .NET Aspire-orchestrated prototype for **Cardiology referrals** that checks a `ReferralDraft` before it is sent. The system enriches the `ReferralDraft` with structured patient data from a mocked FHIR R4 API (`MockFhirApi`) and evaluates the unstructured referral text using a local LLM via Ollama behind `Microsoft.Extensions.AI` (`IChatClient`).
 
-The prototype returns a structured completeness assessment listing missing required criteria, reasoning, and whether each item was satisfied by structured FHIR data or free text. An automated evaluation runner executes a 20-case synthetic dataset (including tricky edge cases) against the service and reports objective precision, recall, exact-match rate, and latency metrics.
+The prototype returns a structured `CompletenessCheck` containing `CheckStatus` (`Complete`, `Incomplete`, or `Degraded`), per-criterion `CriterionStatus` (`Satisfied`, `Missing`, or `NotEvaluated`), `EvidenceSource` (`Fhir`, `ReferralText`, or `None`), and concise English reasoning. An automated standalone evaluation runner (`ReferralCheck.Eval`) executes a 20-case synthetic English dataset against the live service and reports objective precision, recall, exact-match rate, and latency metrics.
+
+Exact HTTP schemas, FHIR LOINC matching rules, resilience timeouts, seeded patient archetypes, and evaluation scoring rules are maintained in [`.scratch/referral-completeness-check/spec.md`](../.scratch/referral-completeness-check/spec.md).
 
 ## User Stories
 1. As a GP drafting a cardiology referral, I want the system to check my draft before I send it, so that I catch missing information immediately instead of waiting weeks for a rejection.
 2. As a GP, I want the system to automatically check the patient's structured EHR record (medications and recent diagnostics), so that I am not flagged for omitting data that already exists in the EHR.
-3. As a GP, I want each missing item to include a brief, concrete explanation, so that I know exactly what to add without reading a wall of text.
-4. As a GP, I want the referral check to be non-blocking when the AI service is slow or unavailable, so that my clinical workflow is never halted by an AI outage.
+3. As a GP, I want each missing criterion to include a brief, concrete explanation, so that I know exactly what to add without reading a wall of text.
+4. As a GP, I want the referral check to be non-blocking when the AI or EHR service is slow or unavailable, so that my clinical workflow is never halted by an outage.
 5. As an IN-01 Lead Developer, I want to run an automated evaluation suite of 20 synthetic referrals against the prototype, so that I can measure precision, recall, and latency objectively instead of relying on a cherry-picked demo.
 6. As an IN-01 Lead Developer, I want the evaluation report to highlight specific failure cases, so that I can analyze why the model failed and communicate honest trade-offs to stakeholders.
 7. As an IN-01 Lead Developer, I want full OpenTelemetry distributed tracing and structured audit logging visible in the .NET Aspire Dashboard, so that I can demonstrate PDL-aligned traceability (without logging raw patient data) during the interview.
 8. As an Acme platform engineer, I want the LLM client to sit behind a standard `IChatClient` abstraction, so that the prototype can run locally on Ollama while a future production version can swap to the Acme AI Gateway API with only a DI configuration change.
 
-## Implementation Decisions
+## Architecture & Scope
 
-### Architecture & Modules
-- **AppHost (.NET Aspire):** Orchestrates the local Ollama container/model resource (`CommunityToolkit.Aspire.Hosting.Ollama`), the Mock FHIR API, and the Referral Check API, providing unified service discovery and the OpenTelemetry Dashboard.
-- **ServiceDefaults:** Shared OpenTelemetry tracing, metrics, health checks, and standard HTTP resilience (timeouts/retries) across services.
-- **MockFhirApi:** FastEndpoints API serving synthetic FHIR R4-shaped patient context (current medications and recent observations/diagnostics such as ECG, blood pressure, and labs) keyed by synthetic `patientId`.
-- **ReferralCheck.Api:** Core orchestration service exposing a single HTTP endpoint to validate a referral.
-  - **Deterministic FHIR Validator:** Evaluates structured FHIR data in plain C# first to determine whether `CurrentMedications` and `RelevantDiagnostics` are already satisfied before invoking the LLM.
-  - **LLM Completeness Evaluator:** Uses `Microsoft.Extensions.AI` (`IChatClient` backed locally by `CommunityToolkit.Aspire.OllamaSharp`) with strict JSON schema / structured output to evaluate unstructured referral text for remaining criteria (`ClinicalQuestion`, `SymptomHistory`, and any medication/diagnostic info mentioned in prose when absent from FHIR).
-  - **Audit Logging:** Emits structured OTel events/metrics containing correlation ID, model name, latency, input/output token counts (for cost-per-call visibility), and completeness result—explicitly excluding raw referral text and patient identifiers.
-- **ReferralCheck.Eval:** Standalone console runner (or test harness) that loads 20 synthetic test cases, calls `ReferralCheck.Api`, compares structured responses against ground-truth labels, and outputs a Markdown/JSON evaluation report.
+### Modules
+- **AppHost (.NET Aspire):** Orchestrates `MockFhirApi` and `ReferralCheck.Api` with unified service discovery, OpenTelemetry Dashboard, and local host Ollama wiring (`qwen2.5:7b` by default, configurable endpoint/model).
+- **ServiceDefaults:** Shared OpenTelemetry tracing, metrics, health checks, service discovery, and HTTP resilience.
+- **MockFhirApi:** FastEndpoints API serving synthetic FHIR R4 `Bundle` responses for medications and observations.
+- **ReferralCheck.Api:** Core orchestration service exposing `POST /api/referrals/check` (deterministic FHIR check first, structured `IChatClient` check second, non-blocking `Degraded` fallback, and PDL-safe audit telemetry).
+- **ReferralCheck.Eval:** Standalone console app (`dotnet run --project ReferralCheck.Eval`) that runs 20 synthetic English cases over HTTP and writes Markdown + JSON evaluation reports.
 
 ### Riskiest Technical Assumption
 Whether combining deterministic FHIR R4 checks with a small structured-output LLM can accurately classify the 4 cardiology criteria on noisy, shorthand, or negated clinical text without false-positive alert fatigue, JSON schema parse failures, or unacceptable latency. The prototype tests this directly via `ReferralCheck.Eval`.
 
 ### Core Domain Contract (Cardiology Scope)
-Every referral is evaluated against 4 binary criteria:
-1. `ClinicalQuestion` — Clear reason or question for the specialist.
+Canonical domain terms are defined in [`GLOSSARY.md`](../GLOSSARY.md). Every `ReferralDraft` is evaluated against 4 `CompletenessCriterion` items:
+1. `ClinicalQuestion` — Clear clinical question or specific requested action for the specialist (generic sign-offs like *"Please assess"* or *"Please review"* count as missing).
 2. `SymptomHistory` — Onset, duration, and character of symptoms.
-3. `CurrentMedications` — Present in FHIR or explicitly stated in text (including explicit negations like "no medications").
-4. `RelevantDiagnostics` — Relevant ECG, BP, or lab values present in FHIR or explicitly stated in text.
+3. `CurrentMedications` — `active` FHIR `MedicationStatement`, or explicitly stated in text (including explicit negations like *"no regular medications"*).
+4. `RelevantDiagnostics` — Finalized cardiology-relevant FHIR `Observation` within 180 days, or explicitly stated in text (including English clinical shorthand like *"ECG NAD"* or *"BP 130/80"*).
 
 ### Local vs. Production Integration Boundaries
-- **AI Prototype (In Scope):** Local Ollama model managed via .NET Aspire, consumed through `Microsoft.Extensions.AI` (`IChatClient`).
-- **AI Production (Target Architecture):** Acme AI Gateway (Swedish data centre) accessed via an OpenAI-compatible or custom `IChatClient` implementation, swapped via configuration/DI without changing domain logic.
-- **EHR Production (Target Architecture):** Acme EHR exposes FHIR R4 REST (patients, referrals, observations, notes) and HL7 v2 lab messages; in production, HL7 v2 lab feeds normalize into the FHIR Observation / read model used by `RelevantDiagnostics`. In the prototype, `MockFhirApi` serves synthetic FHIR R4 responses directly.
+- **AI Prototype (In Scope):** Local host Ollama consumed through `Microsoft.Extensions.AI` (`IChatClient`), with a config-only provider switch to an OpenAI-compatible endpoint.
+- **AI Production (Target Architecture):** Acme AI Gateway (Swedish data centre) accessed via an OpenAI-compatible `IChatClient` configuration without changing domain logic.
+- **EHR Production (Target Architecture):** Acme EHR exposes FHIR R4 REST (patients, referrals, observations, notes) and HL7 v2 lab messages; in production, HL7 v2 lab feeds normalize into the FHIR `Observation` / read model used by `RelevantDiagnostics`. In the prototype, `MockFhirApi` serves synthetic FHIR R4 responses directly.
 
-## Testing Decisions
-- **Unit / Integration Tests:** Test external behavior only—specifically the deterministic FHIR validation logic (ensuring FHIR data prevents false-positive missing flags) and the graceful degradation path when the AI client times out or fails. Do not write tests that assert on internal prompt strings or mock internals.
-- **AI Evaluation Suite (`ReferralCheck.Eval`):** The primary quality gate for non-deterministic behavior. Runs 20 synthetic cases split across 4 categories:
-  1. Happy path (complete referrals)
-  2. Clear omissions (missing 1–2 criteria, including the case brief's canonical example: *"Referral to cardiology. 67-year-old man with chest pain on exertion for 3 months. Please assess."*)
-  3. FHIR-assisted (omitted in text, present in `MockFhirApi`)
-  4. Adversarial / edge cases (negations like "inga läkemedel", Swedish clinical shorthand like "EKG u.a.", vague questions, messy dictation)
-- **Reported Metrics:** Exact-match rate, per-criterion precision and recall, p50/p95 latency, and JSON schema parse failure count.
+### Case Study Deliverables
+- Working prototype + deterministic automated tests (`dotnet test`)
+- 20-case synthetic evaluation suite and captured Markdown/JSON reports (`ReferralCheck.Eval`)
+- Root `README.md` with run/demo instructions and `.http` request examples
+- Architecture Decision Record: [`docs/adr/0001-hybrid-fhir-llm-completeness-check.md`](adr/0001-hybrid-fhir-llm-completeness-check.md)
+- Presentation & architecture deck in GitHub-rendered Markdown (covering case brief Parts 1, 3, and 5 with Mermaid diagrams)
+- AI work log: [`docs/ai-work-log.md`](ai-work-log.md)
 
 ## Out of Scope
 - Production integration with the Acme AI Gateway API or real EHR FHIR/HL7 v2 endpoints.
+- Dockerized Ollama container orchestration inside `AppHost` (local host Ollama + OpenAI-compatible config switch is sufficient for the 3-hour prototype).
 - Authentication, authorization (SITHS/BankID), and real PDL persistent audit storage.
-- Frontend UI (the Aspire Dashboard and Eval CLI output serve as the demo surface).
-- Specialties other than Cardiology.
-- Clinical decision support or diagnostic advice (strictly limited to administrative completeness checking to stay outside high-risk MDR classes).
+- Frontend UI (the Aspire Dashboard, `.http` demo requests, and Eval CLI output serve as the demo surface).
+- Specialties other than Cardiology, and non-English referral text.
+- Clinical decision support or diagnostic advice (strictly administrative completeness checking to stay outside high-risk MDR classes).
 - Real patient data of any kind.
 
-## Further Notes & Open Decisions (For Grilling)
-- **Local Ollama Model Selection:** Which model balances Swedish/English clinical comprehension, reliable structured JSON output, and fast local inference on this machine (e.g., `qwen2.5:7b`, `llama3.1:8b`, `mistral`, or `gemma2`)?
-- **Language of Synthetic Data:** Should all 20 synthetic referrals be in Swedish (matching CGM/PDL context), English, or a deliberate mix?
-- **Deterministic vs. LLM Precedence:** If FHIR returns an empty medication list, should the deterministic rule immediately mark `CurrentMedications` as missing, or always defer to the LLM to check for prose negations ("inga stående läkemedel")?
-- **Timeout & Fallback Contract:** What exact HTTP response shape should `ReferralCheck.Api` return when Ollama times out—HTTP 200 with a `CheckSkipped` / `Degraded` status flag, or HTTP 503?
-- **Eval Runner Format:** Standalone console app (`dotnet run`) vs. xUnit test project for running the 20-case eval suite?
+## Settled Decisions
+- **LLM Provider Strategy:** Local host Ollama by default (`qwen2.5:7b`, configurable) plus a configuration/DI switch in `ReferralCheck.Api` to target an OpenAI-compatible / Acme AI Gateway API behind `IChatClient` with zero domain changes.
+- **Language:** English-only for all 20 synthetic `ReferralDraft` cases and `CompletenessCheck` explanations.
+- **Hybrid Precedence & Fallback:** Per [`ADR-0001`](adr/0001-hybrid-fhir-llm-completeness-check.md)—qualifying FHIR data short-circuits to `EvidenceSource = Fhir`; any AI or FHIR outage returns HTTP 200 with `CheckStatus = Degraded`, `DegradedReason`, and `CriterionStatus = NotEvaluated` for unevaluated criteria.
+- **PDL Telemetry Boundary:** Exclude both raw `ReferralDraft` text and `patientId` from all OTel traces, metrics, and structured logs (including HTTP client query logs).
+- **Eval Runner Format:** Standalone console app (`ReferralCheck.Eval`), keeping `dotnet test` fast and deterministic.
 - **Timebox Guardrail:** Strict 3-hour total budget (including Markdown presentation/architecture docs with Mermaid diagrams, ADR, and AI work log; no PDF/PPTX/binary doc exports)—any feature that risks blowing the ~90-minute coding budget must be cut.
