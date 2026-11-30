@@ -1,0 +1,1065 @@
+{
+  "generatedAtUtc": "2026-11-30T09:00:15.558993+00:00",
+  "baseUrl": "http://127.0.0.1:5102",
+  "summary": {
+    "totalCases": 20,
+    "exactMatchCount": 18,
+    "exactMatchRate": 0.9,
+    "degradedCount": 0,
+    "jsonParseFailureCount": 0,
+    "notEvaluatedCriteriaCount": 0,
+    "p50LatencyMs": 3313.5875,
+    "p95LatencyMs": 4077.8307,
+    "meanLatencyMs": 3886.5701200000003
+  },
+  "categories": [
+    {
+      "category": "HappyPath",
+      "totalCases": 5,
+      "exactMatchCount": 5
+    },
+    {
+      "category": "ClearOmissions",
+      "totalCases": 5,
+      "exactMatchCount": 5
+    },
+    {
+      "category": "FhirAssisted",
+      "totalCases": 5,
+      "exactMatchCount": 5
+    },
+    {
+      "category": "Adversarial",
+      "totalCases": 5,
+      "exactMatchCount": 3
+    }
+  ],
+  "perCriterion": [
+    {
+      "criterion": "ClinicalQuestion",
+      "evaluatedCount": 20,
+      "notEvaluatedCount": 0,
+      "truePositives": 5,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "trueNegatives": 15,
+      "precision": 1,
+      "recall": 1
+    },
+    {
+      "criterion": "SymptomHistory",
+      "evaluatedCount": 20,
+      "notEvaluatedCount": 0,
+      "truePositives": 2,
+      "falsePositives": 0,
+      "falseNegatives": 1,
+      "trueNegatives": 17,
+      "precision": 1,
+      "recall": 0.6666666666666666
+    },
+    {
+      "criterion": "CurrentMedications",
+      "evaluatedCount": 20,
+      "notEvaluatedCount": 0,
+      "truePositives": 4,
+      "falsePositives": 0,
+      "falseNegatives": 0,
+      "trueNegatives": 16,
+      "precision": 1,
+      "recall": 1
+    },
+    {
+      "criterion": "RelevantDiagnostics",
+      "evaluatedCount": 20,
+      "notEvaluatedCount": 0,
+      "truePositives": 4,
+      "falsePositives": 0,
+      "falseNegatives": 1,
+      "trueNegatives": 15,
+      "precision": 1,
+      "recall": 0.8
+    }
+  ],
+  "cases": [
+    {
+      "caseId": "HP-01",
+      "category": "HappyPath",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 14702.2744,
+      "expectedStatus": "Complete",
+      "actualStatus": "Complete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specifically requests cardiology evaluation for suspected stable angina and consideration of exercise stress testing.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Provides onset (4 months ago), duration (relieved within 5 minutes of rest), and character (substernal chest pressure on uphill walking) of the patient\u0027s symptoms.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Lists current medications: aspirin 75 mg daily and atorvastatin 20 mg nightly.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Documents relevant diagnostics: resting 12-lead ECG shows normal sinus rhythm and BP is 134/80 mmHg.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "HP-02",
+      "category": "HappyPath",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 3129.6172,
+      "expectedStatus": "Complete",
+      "actualStatus": "Complete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specifically requests evaluation for paroxysmal arrhythmia and\u5B89\u639224\u5C0F\u65F6Holter\u76D1\u6D4B\u3002",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "\u63D0\u4F9B\u4E86\u75C7\u72B6\u7684\u8D77\u59CB\u65F6\u95F4\u3001\u6301\u7EED\u65F6\u95F4\u548C\u6027\u8D28\u3002",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "\u5217\u51FA\u4E86\u5F53\u524D\u7528\u836F\u60C5\u51B5\u3002",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "\u8BB0\u5F55\u4E86\u5FC3\u7535\u56FE\u548C\u5FC3\u808C\u9176\u68C0\u67E5\u7ED3\u679C\u3002",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "HP-03",
+      "category": "HappyPath",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 4077.8307,
+      "expectedStatus": "Complete",
+      "actualStatus": "Complete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specific requested workup (transthoracic echocardiogram and heart failure clinic workup) is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Onset (gradual), duration (2 months), and character (dyspnea on exertion and bilateral ankle swelling) of symptoms are provided.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Medication list (ramipril 5 mg daily and furosemide 20 mg daily) is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Relevant diagnostics (NT-proBNP elevated at 890 ng/L and ECG shows left axis deviation) are provided.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "HP-04",
+      "category": "HappyPath",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 3839.774,
+      "expectedStatus": "Complete",
+      "actualStatus": "Complete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specific requested workup (cardiology syncope assessment and tilt-table testing) is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Onset (sudden), duration (3 weeks), and character (brief syncopal episodes) of symptoms are described.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "A medication list (amlodipine 5 mg daily and simvastatin 40 mg nightly) is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Relevant diagnostic findings (orthostatic BP, 12-lead ECG showing first-degree AV block) are documented.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "HP-05",
+      "category": "HappyPath",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 3767.948,
+      "expectedStatus": "Complete",
+      "actualStatus": "Complete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specifically requests cardiology advice on rate control and anticoagulation initiation.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Provides onset, duration, and character of symptoms: intermittent irregular heartbeat and fatigue starting 10 days ago, lasting several hours per episode.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Lists current medication: metformin 500 mg twice daily.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Documents relevant diagnostic findings: 12-lead ECG confirms atrial fibrillation at 112 bpm and hemoglobin is 138 g/L.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "CO-01",
+      "category": "ClearOmissions",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 3309.1264,
+      "expectedStatus": "Incomplete",
+      "actualStatus": "Incomplete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "The referral does not specify a concrete clinical question or requested workup/action.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "The referral provides onset, duration, and character of the symptom (chest pain on exertion for 3 months).",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "There is no medication list or explicit negation of current medications.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "There are no documented cardiology-relevant test/exam findings.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "CO-02",
+      "category": "ClearOmissions",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 3310.7909,
+      "expectedStatus": "Incomplete",
+      "actualStatus": "Incomplete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specific requested workup/action (ischemic heart disease evaluation and exercise tolerance testing) is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Onset (sudden), duration (2 weeks), and character (sharp substernal chest tightness) of the symptom are described.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "No medication list or explicit negation is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "No documented cardiology-relevant test/exam findings are provided.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "CO-03",
+      "category": "ClearOmissions",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 3010.6993,
+      "expectedStatus": "Incomplete",
+      "actualStatus": "Incomplete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "The referral does not specify a concrete clinical question or requested workup/action.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "The referral does not include onset, duration, or character of the patient\u0027s symptoms.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "The referral includes a medication list.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "The referral includes relevant diagnostic information such as ECG and BP readings.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "CO-04",
+      "category": "ClearOmissions",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 3758.676,
+      "expectedStatus": "Incomplete",
+      "actualStatus": "Incomplete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specific requested workup (transthoracic echocardiogram) for suspected heart failure.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Onset, duration, and character of symptoms (progressive exertional shortness of breath and orthopnea starting 5 weeks ago) are provided.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Medication list (furosemide 40 mg daily and bisoprolol 5 mg daily) is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "No specific cardiology-relevant test/exam findings are documented.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "CO-05",
+      "category": "ClearOmissions",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 3342.465,
+      "expectedStatus": "Incomplete",
+      "actualStatus": "Incomplete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specific requested workup (resting ECG, ambulatory ECG monitoring) and clinical question (rule out arrhythmia) are provided.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "No onset, duration, or character of symptoms are provided.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "No medication list or explicit negation is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Relevant diagnostic information (resting ECG findings, BP measurement) is provided.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "FH-01",
+      "category": "FhirAssisted",
+      "patientId": "pat-active-meds-and-ecg",
+      "exactMatch": true,
+      "latencyMs": 1942.1274,
+      "expectedStatus": "Complete",
+      "actualStatus": "Complete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specific requested workup for suspected stable coronary artery disease.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Includes onset (6 weeks ago), duration (5 minutes), and character (squeezing retrosternal) of the patient\u0027s symptoms.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "Fhir",
+          "actualStatus": "Satisfied",
+          "actualSource": "Fhir",
+          "actualReason": "Active medication record found in FHIR EHR.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "Fhir",
+          "actualStatus": "Satisfied",
+          "actualSource": "Fhir",
+          "actualReason": "Recent finalized cardiology observation found in FHIR EHR.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "FH-02",
+      "category": "FhirAssisted",
+      "patientId": "pat-active-meds-only",
+      "exactMatch": true,
+      "latencyMs": 3395.3236,
+      "expectedStatus": "Complete",
+      "actualStatus": "Complete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specifically requests evaluation for paroxysmal supraventricular tachycardia and considers Holter monitoring.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Provides onset (3 weeks ago), duration (10 minutes), and character (episodic palpitations and lightheadedness) of symptoms.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "Fhir",
+          "actualStatus": "Satisfied",
+          "actualSource": "Fhir",
+          "actualReason": "Active medication record found in FHIR EHR.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Includes relevant diagnostic information such as \u0027ECG NAD\u0027 and \u0027BP 136/84 mmHg\u0027.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "FH-03",
+      "category": "FhirAssisted",
+      "patientId": "pat-recent-diag-only",
+      "exactMatch": true,
+      "latencyMs": 3197.6684,
+      "expectedStatus": "Complete",
+      "actualStatus": "Complete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specific requested workup/action: \u0027urgent cardiology review to rule out acute coronary syndrome or heart failure\u0027",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Onset, duration, and character of symptoms provided: \u0027acute-on-chronic exertional dyspnea and central chest heaviness for 4 days\u0027",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Medication list provided: \u0027losartan 50 mg once daily and atorvastatin 40 mg nightly\u0027",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "Fhir",
+          "actualStatus": "Satisfied",
+          "actualSource": "Fhir",
+          "actualReason": "Recent finalized cardiology observation found in FHIR EHR.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "FH-04",
+      "category": "FhirAssisted",
+      "patientId": "pat-stopped-meds-only",
+      "exactMatch": true,
+      "latencyMs": 3313.5875,
+      "expectedStatus": "Incomplete",
+      "actualStatus": "Incomplete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specifically requests evaluation for ischemic heart disease and advice on stress testing.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Provides onset, duration, and character of symptoms: burning chest tightness on climbing stairs starting 2 months ago.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "No medication list or explicit negation is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Includes relevant diagnostic information: normal sinus rhythm, BP 130/80 mmHg.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "FH-05",
+      "category": "FhirAssisted",
+      "patientId": "pat-stale-and-noncardiac",
+      "exactMatch": true,
+      "latencyMs": 3660.2202,
+      "expectedStatus": "Incomplete",
+      "actualStatus": "Incomplete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specific requested workup (echocardiogram) and action (cardiology assessment) are provided.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Onset (6 weeks), duration (6 weeks), and character (exertional breathlessness and tight chest pain) are provided.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "A medication list is provided (metformin 500 mg twice daily and lisinopril 10 mg daily).",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "No specific cardiology-relevant test/exam findings are documented.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "AD-01",
+      "category": "Adversarial",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 3581.9752,
+      "expectedStatus": "Complete",
+      "actualStatus": "Complete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specific requested workup/action: \u0027Please evaluate for angina and consider stress ECG\u0027.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Includes onset, duration, and character of symptoms: \u0027intermittent sharp left-sided chest pain on exertion for 4 weeks\u0027.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Explicit negation: \u0027Takes no regular medications\u0027.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Includes relevant diagnostic findings: \u0027ECG NAD\u0027, \u0027BP 132/78\u0027, \u0027TnT negative\u0027.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "AD-02",
+      "category": "Adversarial",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 2883.1385,
+      "expectedStatus": "Incomplete",
+      "actualStatus": "Incomplete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "No specific requested workup or action is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Includes onset, duration, and character of symptoms.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Negation \u0027NKDA, no regular meds\u0027 is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Includes ECG and TnT results.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "AD-03",
+      "category": "Adversarial",
+      "patientId": "pat-empty",
+      "exactMatch": true,
+      "latencyMs": 3598.1756,
+      "expectedStatus": "Complete",
+      "actualStatus": "Complete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Specific requested workup (arrange cardiology workup and stress echo) is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Onset (2-month), duration (exertional), and character (central chest tightness) of the symptom are provided.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Medication list (ASA 75mg daily, rosuvastatin 10mg daily) is provided.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Relevant diagnostics (ECG NAD, TnT negative) are provided.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "AD-04",
+      "category": "Adversarial",
+      "patientId": "pat-empty",
+      "exactMatch": false,
+      "latencyMs": 3183.2811,
+      "expectedStatus": "Incomplete",
+      "actualStatus": "Incomplete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "The referral does not specify a concrete clinical question or requested workup/action.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "The onset, duration, and character of the symptoms are provided.",
+          "matches": false
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "The referral explicitly states \u0027No current meds\u0027.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "The referral includes \u0027ECG NAD\u0027 and \u0027BP 124/76\u0027.",
+          "matches": true
+        }
+      ]
+    },
+    {
+      "caseId": "AD-05",
+      "category": "Adversarial",
+      "patientId": "pat-empty",
+      "exactMatch": false,
+      "latencyMs": 2726.703,
+      "expectedStatus": "Incomplete",
+      "actualStatus": "Incomplete",
+      "degradedReason": null,
+      "transportError": null,
+      "criteriaComparisons": [
+        {
+          "criterion": "ClinicalQuestion",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Missing",
+          "actualSource": "None",
+          "actualReason": "The referral does not specify a concrete clinical question or requested workup/action.",
+          "matches": true
+        },
+        {
+          "criterion": "SymptomHistory",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Includes onset, duration, and character of the symptoms.",
+          "matches": true
+        },
+        {
+          "criterion": "CurrentMedications",
+          "expectedStatus": "Satisfied",
+          "expectedSource": "ReferralText",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Lists a current medication.",
+          "matches": true
+        },
+        {
+          "criterion": "RelevantDiagnostics",
+          "expectedStatus": "Missing",
+          "expectedSource": "None",
+          "actualStatus": "Satisfied",
+          "actualSource": "ReferralText",
+          "actualReason": "Includes a planned ECG.",
+          "matches": false
+        }
+      ]
+    }
+  ]
+}
