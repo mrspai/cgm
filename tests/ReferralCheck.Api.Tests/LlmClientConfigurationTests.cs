@@ -126,8 +126,11 @@ public sealed class LlmClientConfigurationTests
             },
             ct);
 
-        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(1, llmAttempts);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        Assert.Equal("Degraded", doc.RootElement.GetProperty("status").GetString());
     }
 
     [Fact]
