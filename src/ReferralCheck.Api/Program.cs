@@ -1,15 +1,93 @@
+using System.ClientModel;
+using System.ClientModel.Primitives;
 using System.Text.Json.Serialization;
 using FastEndpoints;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Http.Resilience;
+using Microsoft.Extensions.Options;
+using OpenAI;
+using OpenAI.Chat;
+using Polly;
+using ReferralCheck.Api.Features.CheckReferral;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddFastEndpoints();
+
+builder.Services.AddOptions<LlmOptions>()
+    .BindConfiguration(LlmOptions.SectionName)
+    .PostConfigure(options =>
+    {
+        var configuredEndpoint = builder.Configuration["Llm:Endpoint"];
+        if (string.IsNullOrWhiteSpace(configuredEndpoint))
+        {
+            var discoveredEndpoint = builder.Configuration["services:llm:default:0"];
+            if (!string.IsNullOrWhiteSpace(discoveredEndpoint))
+            {
+                options.Endpoint = discoveredEndpoint;
+            }
+        }
+    });
+
+var fhirHttpBuilder = builder.Services.AddHttpClient<FhirClient>("fhir", client =>
+{
+    client.BaseAddress = new Uri("https+http://mockfhirapi");
+});
+#pragma warning disable EXTEXP0001 // RemoveAllResilienceHandlers is marked experimental in Microsoft.Extensions.Http.Resilience.
+fhirHttpBuilder.RemoveAllResilienceHandlers();
+#pragma warning restore EXTEXP0001
+fhirHttpBuilder.AddStandardResilienceHandler(options =>
+{
+    options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(3);
+    options.Retry.MaxRetryAttempts = 1;
+    options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(8);
+});
+
+var llmHttpBuilder = builder.Services.AddHttpClient("llm", client =>
+{
+    client.Timeout = Timeout.InfiniteTimeSpan;
+});
+#pragma warning disable EXTEXP0001 // RemoveAllResilienceHandlers is marked experimental in Microsoft.Extensions.Http.Resilience.
+llmHttpBuilder.RemoveAllResilienceHandlers();
+#pragma warning restore EXTEXP0001
+llmHttpBuilder.AddResilienceHandler("llm-single-attempt", (pipeline, context) =>
+    {
+        var timeoutSeconds = context.ServiceProvider
+            .GetRequiredService<IOptions<LlmOptions>>()
+            .Value
+            .TimeoutSeconds;
+
+        pipeline.AddTimeout(TimeSpan.FromSeconds(timeoutSeconds));
+    });
+
+builder.Services.AddSingleton<IChatClient>(sp =>
+{
+    var options = sp.GetRequiredService<IOptions<LlmOptions>>().Value;
+    var httpClient = sp.GetRequiredService<IHttpClientFactory>().CreateClient("llm");
+    var apiKey = string.IsNullOrWhiteSpace(options.ApiKey) ? "local" : options.ApiKey;
+
+    var clientOptions = new OpenAIClientOptions
+    {
+        Endpoint = new Uri(options.Endpoint),
+        Transport = new HttpClientPipelineTransport(httpClient),
+        RetryPolicy = new ClientRetryPolicy(0),
+        NetworkTimeout = TimeSpan.FromSeconds(options.TimeoutSeconds)
+    };
+
+    return new ChatClient(options.Model, new ApiKeyCredential(apiKey), clientOptions)
+        .AsIChatClient();
+});
+
+builder.Services.AddScoped<FhirCompletenessEvaluator>();
+builder.Services.AddScoped<LlmCompletenessEvaluator>();
 
 var app = builder.Build();
 
 app.UseFastEndpoints(config =>
 {
+    config.Errors.UseProblemDetails();
     config.Serializer.Options.Converters.Add(new JsonStringEnumConverter());
 });
 
