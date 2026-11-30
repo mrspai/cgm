@@ -1,7 +1,6 @@
-#:sdk Aspire.AppHost.Sdk@17.0.0
+#:package Aspire.Hosting.AppHost@17.0.0
+#:package Aspire.Hosting.Dotnet@17.0.0
 #:property NoWarn=ASPIRE010
-#:project MockFhirApi/MockFhirApi.csproj
-#:project ReferralCheck.Api/ReferralCheck.Api.csproj
 
 var builder = DistributedApplication.CreateBuilder(args);
 
@@ -17,9 +16,9 @@ var llmModel = builder.AddParameter(
 
 var llmService = builder.AddExternalService("llm", llmEndpoint);
 
-var mockFhirApi = builder.AddProject<Projects.MockFhirApi>("mockfhirapi");
+var mockFhirApi = builder.AddDotnetProject("mockfhirapi", "MockFhirApi/MockFhirApi.csproj");
 
-builder.AddProject<Projects.ReferralCheck_Api>("referralcheck-api")
+builder.AddDotnetProject("referralcheck-api", "ReferralCheck.Api/ReferralCheck.Api.csproj")
     .WithReference(mockFhirApi)
     .WaitFor(mockFhirApi)
     .WithReference(llmService)

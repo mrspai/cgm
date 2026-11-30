@@ -25,7 +25,7 @@ Read before writing or modifying any .NET code.
 - Keep ServiceDefaults OpenTelemetry tracing, metrics, health checks, and HTTP resilience enabled.
 - **Resilience overrides:** `AddServiceDefaults()` registers `AddStandardResilienceHandler()` globally (10s attempt timeout, 30s total timeout, 3 retries). Do not rely on `HttpClient.Timeout` alone to override it:
   - For the `MockFhirApi` typed HTTP client, override the resilience pipeline explicitly (`3s` attempt timeout, max `1` retry).
-  - For the LLM `IChatClient` HTTP client, disable standard retries and configure a single-attempt timeout (`30s` default, configurable) so slow inference degrades promptly instead of multiplying latency.
+  - For the LLM `IChatClient` HTTP client, replace the default resilience handler with a `40s` total timeout (`Llm:TotalTimeoutSeconds`), up to `2` retries (`Llm:MaxRetryAttempts`) with exponential backoff + jitter (honouring `Retry-After`) on transient connection/HTTP failures (`408`, `429`, `5xx`) only, and a `20s` per-attempt timeout (`Llm:TimeoutSeconds`) with no retry on attempt timeout (`TimeoutRejectedException`) and no circuit breaker.
 - Never commit secrets; use Aspire parameters or user secrets.
 
 ---

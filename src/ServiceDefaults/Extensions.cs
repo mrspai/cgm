@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Compliance.Redaction;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
+using ServiceDefaults;
 
 namespace Microsoft.Extensions.Hosting;
 
@@ -30,8 +32,9 @@ public static class ServiceDefaultsExtensions
             http.AddServiceDiscovery();
         });
 
-        // Suppress HttpClient request URI logs so query strings such as ?patient={patientId} are never logged at any level.
+        // Suppress HttpClient and hosting request URI logs so query strings such as ?patient={patientId} are never logged.
         builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.None);
+        builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
         return builder;
     }
@@ -39,6 +42,16 @@ public static class ServiceDefaultsExtensions
     public static TBuilder ConfigureOpenTelemetry<TBuilder>(this TBuilder builder)
         where TBuilder : IHostApplicationBuilder
     {
+        builder.Services.AddRedaction(redaction =>
+        {
+            redaction.SetRedactor<ErasingRedactor>(
+                PdlDataClassifications.PatientIdentifier,
+                PdlDataClassifications.ClinicalFreeText);
+            redaction.SetFallbackRedactor<ErasingRedactor>();
+        });
+
+        builder.Logging.EnableRedaction();
+
         builder.Logging.AddOpenTelemetry(logging =>
         {
             logging.IncludeFormattedMessage = true;

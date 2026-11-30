@@ -1,3 +1,5 @@
+using ServiceDefaults;
+
 namespace ReferralCheck.Api.Features.CheckReferral;
 
 /// <summary>
@@ -45,8 +47,8 @@ public enum EvidenceSource
 /// Request payload for checking a cardiology referral draft.
 /// </summary>
 public sealed record CheckReferralRequest(
-    string? PatientId,
-    string? ReferralText,
+    [property: PdlPatientId] string? PatientId,
+    [property: PdlClinicalText] string? ReferralText,
     string? CorrelationId = null);
 
 /// <summary>

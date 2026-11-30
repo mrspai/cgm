@@ -16,6 +16,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging;
+using ReferralCheck.Api.Features.CheckReferral;
 using Xunit;
 
 namespace ReferralCheck.Api.Tests;
@@ -438,6 +439,43 @@ public sealed class ReferralCheckTelemetryTests
         }
     }
 
+    [Fact]
+    public async Task StructuredLogging_CheckReferralRequest_RedactsPdlClassifiedProperties()
+    {
+        const string sentinelPatientId = "PAT-REDACT-987654";
+        const string sentinelReferralText = "CONFIDENTIAL_REFERRAL_PROSE_42";
+        const string correlationId = "corr-redaction-test-001";
+
+        var logCapture = new InMemoryLoggerProvider();
+        await using var factory = new TelemetryTestFactory(
+            logCapture,
+            fhirHandler: (req, _) => Task.FromResult(ReferralCheckTestFactory.EmptyBundleResponse(req)),
+            chatHandler: (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, """{"criteria":[]}"""))));
+
+        using var scope = factory.Services.CreateScope();
+        var logger = scope.ServiceProvider.GetRequiredService<ILogger<ReferralCheckTelemetryTests>>();
+
+        var request = new CheckReferralRequest(sentinelPatientId, sentinelReferralText, correlationId);
+        PdlProbeLog.LogIncomingRequest(logger, request);
+
+        var entry = Assert.Single(
+            logCapture.Entries,
+            e => e.Category == typeof(ReferralCheckTelemetryTests).FullName);
+
+        Assert.Equal(correlationId, entry.State["request.CorrelationId"]?.ToString());
+        Assert.Equal(string.Empty, entry.State["request.PatientId"]?.ToString());
+        Assert.Equal(string.Empty, entry.State["request.ReferralText"]?.ToString());
+        Assert.DoesNotContain(sentinelPatientId, entry.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(sentinelReferralText, entry.Message, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var pair in entry.State)
+        {
+            var value = pair.Value?.ToString() ?? string.Empty;
+            Assert.DoesNotContain(sentinelPatientId, value, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(sentinelReferralText, value, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     private static Dictionary<string, object?> ToTagDictionary(ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
         var dict = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -491,7 +529,9 @@ public sealed class ReferralCheckTelemetryTests
                 {
                     foreach (var pair in pairs)
                     {
-                        stateDict[pair.Key] = pair.Value;
+                        stateDict[pair.Key] = pair.Value?.GetType().Name == "JustInTimeRedactor"
+                            ? pair.Value.ToString()
+                            : pair.Value;
                     }
                 }
 
@@ -588,4 +628,10 @@ public sealed class ReferralCheckTelemetryTests
         {
         }
     }
+}
+
+internal static partial class PdlProbeLog
+{
+    [LoggerMessage(EventId = 9001, Level = LogLevel.Information, Message = "Probe request received.")]
+    public static partial void LogIncomingRequest(ILogger logger, [LogProperties] CheckReferralRequest request);
 }

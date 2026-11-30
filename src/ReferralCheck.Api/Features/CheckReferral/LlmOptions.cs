@@ -13,5 +13,9 @@ public sealed class LlmOptions
 
     public string? ApiKey { get; set; }
 
-    public int TimeoutSeconds { get; set; } = 30;
+    public int TimeoutSeconds { get; set; } = 20;
+
+    public int TotalTimeoutSeconds { get; set; } = 40;
+
+    public int MaxRetryAttempts { get; set; } = 2;
 }

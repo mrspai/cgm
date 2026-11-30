@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using OpenAI;
 using OpenAI.Chat;
 using Polly;
+using Polly.Timeout;
 using ReferralCheck.Api.Features.CheckReferral;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -52,15 +53,31 @@ var llmHttpBuilder = builder.Services.AddHttpClient("llm", client =>
 #pragma warning disable EXTEXP0001 // RemoveAllResilienceHandlers is marked experimental in Microsoft.Extensions.Http.Resilience.
 llmHttpBuilder.RemoveAllResilienceHandlers();
 #pragma warning restore EXTEXP0001
-llmHttpBuilder.AddResilienceHandler("llm-single-attempt", (pipeline, context) =>
-    {
-        var timeoutSeconds = context.ServiceProvider
-            .GetRequiredService<IOptions<LlmOptions>>()
-            .Value
-            .TimeoutSeconds;
+llmHttpBuilder.AddResilienceHandler("llm-resilience", (pipeline, context) =>
+{
+    var options = context.ServiceProvider
+        .GetRequiredService<IOptions<LlmOptions>>()
+        .Value;
 
-        pipeline.AddTimeout(TimeSpan.FromSeconds(timeoutSeconds));
-    });
+    pipeline.AddTimeout(TimeSpan.FromSeconds(options.TotalTimeoutSeconds));
+
+    if (options.MaxRetryAttempts > 0)
+    {
+        pipeline.AddRetry(new HttpRetryStrategyOptions
+        {
+            MaxRetryAttempts = options.MaxRetryAttempts,
+            BackoffType = DelayBackoffType.Exponential,
+            Delay = TimeSpan.FromSeconds(1),
+            UseJitter = true,
+            ShouldRetryAfterHeader = true,
+            ShouldHandle = args => ValueTask.FromResult(
+                args.Outcome.Exception is not TimeoutRejectedException &&
+                HttpClientResiliencePredicates.IsTransient(args.Outcome))
+        });
+    }
+
+    pipeline.AddTimeout(TimeSpan.FromSeconds(options.TimeoutSeconds));
+});
 
 builder.Services.AddSingleton<IChatClient>(sp =>
 {
@@ -73,7 +90,7 @@ builder.Services.AddSingleton<IChatClient>(sp =>
         Endpoint = new Uri(options.Endpoint),
         Transport = new HttpClientPipelineTransport(httpClient),
         RetryPolicy = new ClientRetryPolicy(0),
-        NetworkTimeout = TimeSpan.FromSeconds(options.TimeoutSeconds)
+        NetworkTimeout = TimeSpan.FromSeconds(options.TotalTimeoutSeconds)
     };
 
     return new ChatClient(options.Model, new ApiKeyCredential(apiKey), clientOptions)

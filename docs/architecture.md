@@ -27,7 +27,7 @@ sequenceDiagram
         end
         Note over API: Short-circuit active meds and finalized cardiology LOINC observations <= 180 days
         alt Remaining criteria exist
-            API->>LLM: Stage 2 — Structured JSON prompt for remaining criteria (0 retries)
+            API->>LLM: Stage 2 — Structured JSON prompt (20s attempt, 40s total, max 2 transient retries)
             alt Valid JSON schema response
                 LLM-->>API: Satisfied or Missing per remaining criterion
                 API-->>Caller: HTTP 200 Complete / Incomplete (or Degraded if FHIR failed)
@@ -97,7 +97,7 @@ flowchart LR
 | **EHR / FHIR Data Source** | [`MockFhirApi`](../src/MockFhirApi) serving 6 seeded synthetic patients with `TimeProvider`-relative dates | **Acme EHR FHIR R4 API** backed by real clinical records and an **HL7 v2 `ORU^R01` lab normalizer** populating FHIR `Observation` resources |
 | **Authentication & Transport** | Local HTTP without auth (`AllowAnonymous()`), synthetic patient IDs only | SITHS e-ID clinician auth on ingress; mTLS / OAuth2 service-to-service to EHR FHIR; HTTPS + API key secret to AI Gateway |
 | **PDL Logging & Redaction** | [`ServiceDefaults`](../src/ServiceDefaults) suppresses `System.Net.Http.HttpClient` and hosting `Diagnostics` request-URI logs (`?patient=...`), registers `.NET` `ErasingRedactor` (`PdlRedaction.cs`), and [`ReferralCheckTelemetry`](../src/ReferralCheck.Api/Features/CheckReferral/ReferralCheckTelemetry.cs) omits `patientId` / `referralText` | Operational OTel/app telemetry remains PDL-free; a dedicated **legal PDL patient-access audit log** separately records *who* accessed *which* patient record, *when*, and *why* |
-| **Resilience & Timeouts** | FHIR: `3s` attempt timeout, max `1` retry (`8s` total); LLM: `30s` single-attempt timeout (`0` retries); prototype local latency `p50 = 3.31 s`, `p95 = 4.08 s` | GPU-backed Gateway targets `< 2.0 s p50`, `< 4.0 s p95`; tighten LLM timeout to `10–15 s`; optionally pre-fetch FHIR when draft opens; non-blocking `Degraded` fallback preserved (`>= 99.9%` API availability) |
+| **Resilience & Timeouts** | FHIR: `3s` attempt timeout, max `1` retry (`8s` total); LLM: `20s` attempt timeout, `40s` total budget, max `2` retries on transient HTTP/connection errors only (`408`/`429`/`5xx`, no retry on timeout, no circuit breaker); prototype local latency `p50 = 3.31 s`, `p95 = 4.08 s` | GPU-backed Gateway targets `< 2.0 s p50`, `< 4.0 s p95`; tighten LLM attempt timeout to `10–15 s` (`20–30 s` total) and add circuit breaking; optionally pre-fetch FHIR when draft opens; non-blocking `Degraded` fallback preserved (`>= 99.9%` API availability) |
 | **Quality & Release Gates** | Offline xUnit v3 / MTP suite (`dotnet test`) + 20-case [`ReferralCheck.Eval`](../src/ReferralCheck.Eval) CLI harness | CI deterministic tests + expanded golden eval (`100+` clinician-curated cases) enforcing `FP == 0`, Precision `>= 95%`, Recall `>= 85%`, JSON parse failures `< 0.5%`, and output locale checks |
 
 ---
@@ -111,4 +111,6 @@ flowchart LR
 | `Llm:Endpoint` | `Llm__Endpoint` | `Parameters:llm-endpoint` | `http://localhost:12434/engines/llama.cpp/v1` | `https://ai-gateway.acme.se/v1` |
 | `Llm:Model` | `Llm__Model` | `Parameters:llm-model` | `ai/qwen2.5:7B-Q4_K_M` | `<approved-gateway-model-id>` |
 | `Llm:ApiKey` | `Llm__ApiKey` | *(secret / env var)* | `"local"` fallback when omitted | Gateway API key from secret store |
-| `Llm:TimeoutSeconds` | `Llm__TimeoutSeconds` | — | `30` (single attempt, `0` retries) | `10`–`15` |
+| `Llm:TimeoutSeconds` | `Llm__TimeoutSeconds` | — | `20` (per-attempt timeout; no retry on timeout) | `10`–`15` |
+| `Llm:TotalTimeoutSeconds` | `Llm__TotalTimeoutSeconds` | — | `40` (total budget across retries) | `20`–`30` |
+| `Llm:MaxRetryAttempts` | `Llm__MaxRetryAttempts` | — | `2` (transient `408`/`429`/`5xx`/connection errors) | `2` |

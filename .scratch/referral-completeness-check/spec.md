@@ -96,7 +96,7 @@ All API JSON responses serialize enums as strings using `JsonStringEnumConverter
 
 ### Stage 2 — Structured-Output LLM Evaluator (`IChatClient`)
 - Consumes models strictly through `Microsoft.Extensions.AI.IChatClient` using structured JSON output (`GetResponseAsync<T>` / `ChatResponseFormat.ForJsonSchema`).
-- **Resilience override:** Disable standard retries (`0` retries) and enforce a single-attempt timeout defaulting to `30s` (configurable via options).
+- **Resilience override:** Enforce a `40s` total budget (`TotalTimeoutSeconds`), up to `2` retries (`MaxRetryAttempts`) with exponential backoff + jitter (honouring `Retry-After`) on transient transport/HTTP failures (`HttpRequestException`, `408`, `429`, `5xx`) only, and a `20s` per-attempt timeout (`TimeoutSeconds`) with no retry on attempt timeout (`TimeoutRejectedException`) and no circuit breaker.
 - Evaluates `ClinicalQuestion`, `SymptomHistory`, and whichever of `CurrentMedications` / `RelevantDiagnostics` were not satisfied in Stage 1.
 - Prompt rules:
   - Strictly administrative completeness checking only (English explanations, never clinical advice or diagnoses).
