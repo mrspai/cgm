@@ -7,5 +7,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MockFhirApi.Tests/MockFhirApi.Tests.csproj" />
+    <Project Path="tests/ReferralCheck.Api.Tests/ReferralCheck.Api.Tests.csproj" />
   </Folder>
 </Solution>
