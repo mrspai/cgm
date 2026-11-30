@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ServiceDefaults/ServiceDefaults.csproj" />
+    <File Path="src\apphost.cs" />
+    <Project Path="src/MockFhirApi/MockFhirApi.csproj" />
+    <Project Path="src/ReferralCheck.Api/ReferralCheck.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MockFhirApi.Tests/MockFhirApi.Tests.csproj" />
+  </Folder>
+</Solution>
