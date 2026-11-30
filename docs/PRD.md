@@ -19,7 +19,7 @@ Exact HTTP schemas, FHIR LOINC matching rules, resilience timeouts, seeded patie
 4. As a GP, I want the referral check to be non-blocking when the AI or EHR service is slow or unavailable, so that my clinical workflow is never halted by an outage.
 5. As an IN-01 Lead Developer, I want to run an automated evaluation suite of 20 synthetic referrals against the prototype, so that I can measure precision, recall, and latency objectively instead of relying on a cherry-picked demo.
 6. As an IN-01 Lead Developer, I want the evaluation report to highlight specific failure cases, so that I can analyze why the model failed and communicate honest trade-offs to stakeholders.
-7. As an IN-01 Lead Developer, I want full OpenTelemetry distributed tracing and structured audit logging visible in the .NET Aspire Dashboard, so that I can demonstrate PDL-aligned traceability (without logging raw patient data) during the interview.
+7. As an IN-01 Lead Developer, I want full OpenTelemetry distributed tracing and structured audit logging visible in the .NET Aspire Dashboard, so that I can verify PDL-aligned traceability without logging raw patient data.
 8. As an Acme platform engineer, I want the LLM client to sit behind a standard `IChatClient` abstraction, so that the prototype can run locally on Docker Model Runner while a future production version can swap to the Acme AI Gateway API with only a configuration change.
 
 ## Architecture & Scope
@@ -51,7 +51,7 @@ Canonical domain terms are defined in [`GLOSSARY.md`](../GLOSSARY.md). Every `Re
 - 20-case synthetic evaluation suite and captured Markdown/JSON reports (`ReferralCheck.Eval`)
 - Root `README.md` with run/demo instructions and `.http` request examples
 - Architecture Decision Record: [`docs/adr/0001-hybrid-fhir-llm-completeness-check.md`](adr/0001-hybrid-fhir-llm-completeness-check.md)
-- Presentation & architecture deck in GitHub-rendered Markdown (covering case brief Parts 1, 3, and 5 with Mermaid diagrams)
+- Architecture documentation ([`docs/architecture.md`](architecture.md)) and solution overview ([`docs/overview.md`](overview.md)) in GitHub-rendered Markdown with Mermaid diagrams
 - AI work log: [`docs/ai-work-log.md`](ai-work-log.md)
 
 ## Out of Scope

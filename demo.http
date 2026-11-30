@@ -1,0 +1,51 @@
+### Update @baseUrl to the referralcheck-api HTTP URL shown in the Aspire Dashboard (e.g. http://127.0.0.1:5102)
+@baseUrl = http://localhost:5102
+
+### 1. Complete Referral (all 4 criteria satisfied in ReferralDraft text; pat-empty has no FHIR records)
+# Expected: HTTP 200, status = "Complete", missingCount = 0
+POST {{baseUrl}}/api/referrals/check
+Content-Type: application/json
+
+{
+  "patientId": "pat-empty",
+  "correlationId": "demo-complete-001",
+  "referralText": "65-year-old man with substernal chest pressure on uphill walking starting 4 months ago, relieved within 5 minutes of rest. Current medications: aspirin 75 mg daily and atorvastatin 20 mg nightly. Resting 12-lead ECG shows normal sinus rhythm and BP is 134/80 mmHg. Requesting cardiology evaluation for suspected stable angina and consideration of exercise stress testing."
+}
+
+###
+
+### 2. Canonical Missing Example (case brief example; generic "Please assess." + missing meds & diagnostics)
+# Expected: HTTP 200, status = "Incomplete", missingCount = 3 (ClinicalQuestion, CurrentMedications, RelevantDiagnostics Missing; SymptomHistory Satisfied)
+POST {{baseUrl}}/api/referrals/check
+Content-Type: application/json
+
+{
+  "patientId": "pat-empty",
+  "correlationId": "demo-missing-001",
+  "referralText": "Referral to cardiology. 67-year-old man with chest pain on exertion for 3 months. Please assess."
+}
+
+###
+
+### 3. FHIR-Assisted Patient (meds & ECG omitted from prose, satisfied by MockFhirApi Stage 1 short-circuit)
+# Expected: HTTP 200, status = "Complete", missingCount = 0, CurrentMedications & RelevantDiagnostics have source = "Fhir"
+POST {{baseUrl}}/api/referrals/check
+Content-Type: application/json
+
+{
+  "patientId": "pat-active-meds-and-ecg",
+  "correlationId": "demo-fhir-001",
+  "referralText": "64-year-old man with squeezing retrosternal chest pain on exertion starting 6 weeks ago, lasting 5 minutes and eased by rest. Requesting cardiology workup for suspected stable coronary artery disease."
+}
+
+###
+
+### 4. Invalid Request Payload (FluentValidation failure)
+# Expected: HTTP 400 application/problem+json (patientId and referralText are required)
+POST {{baseUrl}}/api/referrals/check
+Content-Type: application/json
+
+{
+  "patientId": "",
+  "referralText": ""
+}
