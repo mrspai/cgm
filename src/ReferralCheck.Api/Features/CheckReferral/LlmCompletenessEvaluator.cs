@@ -13,12 +13,12 @@ namespace ReferralCheck.Api.Features.CheckReferral;
 /// Structured output payload requested from the LLM completeness evaluator.
 /// </summary>
 public sealed record LlmCompletenessResult(
-    IReadOnlyList<LlmCriterionAssessment> Criteria);
+    IReadOnlyList<LlmCriterionOutcome> Criteria);
 
 /// <summary>
-/// Single criterion evaluation produced by the LLM.
+/// Single criterion outcome produced by the LLM.
 /// </summary>
-public sealed record LlmCriterionAssessment(
+public sealed record LlmCriterionOutcome(
     CompletenessCriterion Criterion,
     bool Satisfied,
     string Reason);
@@ -93,34 +93,28 @@ public sealed class LlmCompletenessEvaluator(IChatClient chatClient, IOptions<Ll
                 useJsonSchemaResponseFormat: true,
                 cancellationToken: ct);
 
-            var latencyMs = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
-            var responseModel = string.IsNullOrWhiteSpace(response.ModelId) ? modelName : response.ModelId;
-            var inputTokens = response.Usage?.InputTokenCount ?? 0;
-            var outputTokens = response.Usage?.OutputTokenCount ?? 0;
+            var call = new LlmCallContext(
+                providerName,
+                string.IsNullOrWhiteSpace(response.ModelId) ? modelName : response.ModelId,
+                Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds,
+                response.Usage?.InputTokenCount ?? 0,
+                response.Usage?.OutputTokenCount ?? 0);
 
-            if (!response.TryGetResult(out var parsed) || parsed.Criteria is null)
+            if (!response.TryGetResult(out var parsed) ||
+                !TryMapCriteria(criteriaToEvaluate, parsed.Criteria, out var criteria))
             {
-                return BuildDegradedResult(
-                    criteriaToEvaluate,
-                    "AI completeness response could not be parsed as valid JSON.",
-                    "Not evaluated because the AI completeness response was invalid JSON.",
-                    providerName,
-                    responseModel,
-                    latencyMs,
-                    inputTokens,
-                    outputTokens);
+                return BuildInvalidJsonResult(criteriaToEvaluate, call);
             }
 
-            var criteria = MapCriteria(criteriaToEvaluate, parsed.Criteria);
             return new LlmEvaluationResult(
                 criteria,
                 IsDegraded: false,
                 DegradedReason: null,
-                ProviderName: providerName,
-                ModelName: responseModel,
-                LatencyMs: latencyMs,
-                InputTokenCount: inputTokens,
-                OutputTokenCount: outputTokens);
+                ProviderName: call.ProviderName,
+                ModelName: call.ModelName,
+                LatencyMs: call.LatencyMs,
+                InputTokenCount: call.InputTokenCount,
+                OutputTokenCount: call.OutputTokenCount);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -128,91 +122,87 @@ public sealed class LlmCompletenessEvaluator(IChatClient chatClient, IOptions<Ll
         }
         catch (Exception ex) when (ex is TimeoutRejectedException or OperationCanceledException)
         {
-            var latencyMs = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
             return BuildDegradedResult(
                 criteriaToEvaluate,
                 "AI completeness service timed out.",
                 "Not evaluated because the AI completeness service timed out.",
-                providerName,
-                modelName,
-                latencyMs,
-                inputTokens: 0,
-                outputTokens: 0);
+                new LlmCallContext(providerName, modelName, Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds));
         }
         catch (JsonException)
         {
-            var latencyMs = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
-            return BuildDegradedResult(
+            return BuildInvalidJsonResult(
                 criteriaToEvaluate,
-                "AI completeness response could not be parsed as valid JSON.",
-                "Not evaluated because the AI completeness response was invalid JSON.",
-                providerName,
-                modelName,
-                latencyMs,
-                inputTokens: 0,
-                outputTokens: 0);
+                new LlmCallContext(providerName, modelName, Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds));
         }
         catch (Exception)
         {
-            var latencyMs = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
             return BuildDegradedResult(
                 criteriaToEvaluate,
                 "AI completeness service was unavailable.",
                 "Not evaluated because the AI completeness service was unavailable.",
-                providerName,
-                modelName,
-                latencyMs,
-                inputTokens: 0,
-                outputTokens: 0);
+                new LlmCallContext(providerName, modelName, Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds));
         }
     }
 
-    private static IReadOnlyDictionary<CompletenessCriterion, CriterionResult> MapCriteria(
+    private static bool TryMapCriteria(
         IReadOnlyList<CompletenessCriterion> criteriaToEvaluate,
-        IReadOnlyList<LlmCriterionAssessment> assessments)
+        IReadOnlyList<LlmCriterionOutcome>? outcomes,
+        out IReadOnlyDictionary<CompletenessCriterion, CriterionResult> mapped)
     {
-        var byCriterion = assessments
-            .GroupBy(c => c.Criterion)
-            .ToDictionary(g => g.Key, g => g.First());
+        mapped = new Dictionary<CompletenessCriterion, CriterionResult>();
+        if (outcomes is null)
+        {
+            return false;
+        }
+
+        var byCriterion = new Dictionary<CompletenessCriterion, LlmCriterionOutcome>(outcomes.Count);
+        foreach (var item in outcomes)
+        {
+            if (item is null || !Enum.IsDefined(item.Criterion) || !byCriterion.TryAdd(item.Criterion, item))
+            {
+                return false;
+            }
+        }
 
         var results = new Dictionary<CompletenessCriterion, CriterionResult>(criteriaToEvaluate.Count);
         foreach (var criterion in criteriaToEvaluate)
         {
-            if (!byCriterion.TryGetValue(criterion, out var assessment))
+            if (!byCriterion.TryGetValue(criterion, out var outcome))
             {
-                results[criterion] = new CriterionResult(
-                    criterion,
-                    CriterionStatus.Missing,
-                    EvidenceSource.None,
-                    "Criterion was not confirmed in the referral text.");
-                continue;
+                return false;
             }
 
-            results[criterion] = assessment.Satisfied
+            results[criterion] = outcome.Satisfied
                 ? new CriterionResult(
                     criterion,
                     CriterionStatus.Satisfied,
                     EvidenceSource.ReferralText,
-                    FormatReason(assessment.Reason, "Documented in referral text."))
+                    FormatReason(outcome.Reason, "Documented in referral text."))
                 : new CriterionResult(
                     criterion,
                     CriterionStatus.Missing,
                     EvidenceSource.None,
-                    FormatReason(assessment.Reason, "Missing from referral text."));
+                    FormatReason(outcome.Reason, "Missing from referral text."));
         }
 
-        return results;
+        mapped = results;
+        return true;
     }
+
+    private static LlmEvaluationResult BuildInvalidJsonResult(
+        IReadOnlyList<CompletenessCriterion> criteriaToEvaluate,
+        LlmCallContext call) =>
+        BuildDegradedResult(
+            criteriaToEvaluate,
+            "AI completeness response could not be parsed as valid JSON.",
+            "Not evaluated because the AI completeness response was invalid JSON.",
+            call);
 
     private static LlmEvaluationResult BuildDegradedResult(
         IReadOnlyList<CompletenessCriterion> criteriaToEvaluate,
         string degradedReason,
         string criterionReason,
-        string providerName,
-        string modelName,
-        double latencyMs,
-        long inputTokens,
-        long outputTokens)
+        LlmCallContext call)
     {
         var results = new Dictionary<CompletenessCriterion, CriterionResult>(criteriaToEvaluate.Count);
         foreach (var criterion in criteriaToEvaluate)
@@ -228,12 +218,19 @@ public sealed class LlmCompletenessEvaluator(IChatClient chatClient, IOptions<Ll
             results,
             IsDegraded: true,
             DegradedReason: degradedReason,
-            ProviderName: providerName,
-            ModelName: modelName,
-            LatencyMs: latencyMs,
-            InputTokenCount: inputTokens,
-            OutputTokenCount: outputTokens);
+            ProviderName: call.ProviderName,
+            ModelName: call.ModelName,
+            LatencyMs: call.LatencyMs,
+            InputTokenCount: call.InputTokenCount,
+            OutputTokenCount: call.OutputTokenCount);
     }
+
+    private sealed record LlmCallContext(
+        string ProviderName,
+        string ModelName,
+        double LatencyMs,
+        long InputTokenCount = 0,
+        long OutputTokenCount = 0);
 
     private static string BuildSystemPrompt(IReadOnlyList<CompletenessCriterion> criteriaToEvaluate)
     {

@@ -1,54 +1,20 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Globalization;
 
 namespace ReferralCheck.Api.Features.CheckReferral;
 
 /// <summary>
 /// Emits PDL-compliant OpenTelemetry spans, metrics, and structured audit logs for referral completeness checks.
 /// </summary>
-public sealed partial class ReferralCheckTelemetry : IDisposable
+public sealed class ReferralCheckTelemetry(ILogger<ReferralCheckTelemetry> logger) : IDisposable
 {
     public const string SourceName = "ReferralCheck.Api";
+    private static readonly EventId AuditEventId = new(1001, nameof(LogAudit));
 
     private readonly ActivitySource _activitySource = new(SourceName);
-    private readonly Meter _meter = new(SourceName);
-    private readonly ILogger<ReferralCheckTelemetry> _logger;
-
-    private readonly Counter<long> _requestsCounter;
-    private readonly Counter<long> _degradedCounter;
-    private readonly Histogram<double> _durationHistogram;
-    private readonly Histogram<double> _llmDurationHistogram;
-    private readonly Counter<long> _tokensCounter;
-    private readonly Counter<long> _criteriaOutcomesCounter;
-
-    public ReferralCheckTelemetry(ILogger<ReferralCheckTelemetry> logger)
-    {
-        _logger = logger;
-        _requestsCounter = _meter.CreateCounter<long>(
-            "referral_check.requests",
-            "{checks}",
-            "Total referral completeness checks executed.");
-        _degradedCounter = _meter.CreateCounter<long>(
-            "referral_check.degraded",
-            "{checks}",
-            "Total referral completeness checks resulting in Degraded status.");
-        _durationHistogram = _meter.CreateHistogram<double>(
-            "referral_check.duration",
-            "ms",
-            "End-to-end duration of a referral completeness check in milliseconds.");
-        _llmDurationHistogram = _meter.CreateHistogram<double>(
-            "referral_check.llm.duration",
-            "ms",
-            "Stage 2 LLM evaluation duration in milliseconds.");
-        _tokensCounter = _meter.CreateCounter<long>(
-            "referral_check.llm.tokens",
-            "{tokens}",
-            "LLM input and output token counts.");
-        _criteriaOutcomesCounter = _meter.CreateCounter<long>(
-            "referral_check.criteria.outcomes",
-            "{criteria}",
-            "Per-criterion evaluation outcomes.");
-    }
+    private readonly Instruments _instruments = Instruments.Create();
 
     public Activity? StartCheckActivity() =>
         _activitySource.StartActivity("CompletenessCheck", ActivityKind.Internal);
@@ -110,33 +76,33 @@ public sealed partial class ReferralCheckTelemetry : IDisposable
         var checkStatus = response.Status.ToString();
         var isDegraded = response.Status == CheckStatus.Degraded;
 
-        _requestsCounter.Add(
+        _instruments.Requests.Add(
             1,
             new KeyValuePair<string, object?>("check_status", checkStatus),
             new KeyValuePair<string, object?>("degraded", isDegraded));
 
         if (isDegraded)
         {
-            _degradedCounter.Add(
+            _instruments.Degraded.Add(
                 1,
                 new KeyValuePair<string, object?>("fhir_degraded", fhirDegraded),
                 new KeyValuePair<string, object?>("llm_degraded", llmResult.IsDegraded));
         }
 
-        _durationHistogram.Record(
+        _instruments.Duration.Record(
             totalLatencyMs,
             new KeyValuePair<string, object?>("check_status", checkStatus));
 
         if (llmInvoked)
         {
-            _llmDurationHistogram.Record(
+            _instruments.LlmDuration.Record(
                 llmResult.LatencyMs,
                 new KeyValuePair<string, object?>("llm_degraded", llmResult.IsDegraded));
         }
 
         if (llmResult.InputTokenCount > 0)
         {
-            _tokensCounter.Add(
+            _instruments.Tokens.Add(
                 llmResult.InputTokenCount,
                 new KeyValuePair<string, object?>("token_type", "input"),
                 new KeyValuePair<string, object?>("llm_model", llmResult.ModelName));
@@ -144,7 +110,7 @@ public sealed partial class ReferralCheckTelemetry : IDisposable
 
         if (llmResult.OutputTokenCount > 0)
         {
-            _tokensCounter.Add(
+            _instruments.Tokens.Add(
                 llmResult.OutputTokenCount,
                 new KeyValuePair<string, object?>("token_type", "output"),
                 new KeyValuePair<string, object?>("llm_model", llmResult.ModelName));
@@ -152,7 +118,7 @@ public sealed partial class ReferralCheckTelemetry : IDisposable
 
         foreach (var item in response.Criteria)
         {
-            _criteriaOutcomesCounter.Add(
+            _instruments.CriteriaOutcomes.Add(
                 1,
                 new KeyValuePair<string, object?>("criterion", item.Criterion.ToString()),
                 new KeyValuePair<string, object?>("criterion_status", item.Status.ToString()),
@@ -165,31 +131,18 @@ public sealed partial class ReferralCheckTelemetry : IDisposable
         LlmEvaluationResult llmResult,
         double totalLatencyMs)
     {
-        var byCriterion = response.Criteria.ToDictionary(c => c.Criterion);
-        var clinicalQuestion = byCriterion[CompletenessCriterion.ClinicalQuestion];
-        var symptomHistory = byCriterion[CompletenessCriterion.SymptomHistory];
-        var currentMedications = byCriterion[CompletenessCriterion.CurrentMedications];
-        var relevantDiagnostics = byCriterion[CompletenessCriterion.RelevantDiagnostics];
+        if (!logger.IsEnabled(LogLevel.Information))
+        {
+            return;
+        }
 
-        LogCompletenessCheckAudit(
-            _logger,
-            response.CorrelationId,
-            llmResult.ProviderName,
-            llmResult.ModelName,
-            totalLatencyMs,
-            llmResult.LatencyMs,
-            llmResult.InputTokenCount,
-            llmResult.OutputTokenCount,
-            response.Status,
-            response.DegradedReason,
-            clinicalQuestion.Status,
-            clinicalQuestion.Source,
-            symptomHistory.Status,
-            symptomHistory.Source,
-            currentMedications.Status,
-            currentMedications.Source,
-            relevantDiagnostics.Status,
-            relevantDiagnostics.Source);
+        var state = AuditLogState.Create(response, llmResult, totalLatencyMs);
+        logger.Log(
+            LogLevel.Information,
+            AuditEventId,
+            state,
+            exception: null,
+            formatter: static (s, _) => s.Message);
     }
 
     private static string GetCriterionTagPrefix(CompletenessCriterion criterion) => criterion switch
@@ -201,33 +154,107 @@ public sealed partial class ReferralCheckTelemetry : IDisposable
         _ => throw new ArgumentOutOfRangeException(nameof(criterion), criterion, null)
     };
 
-    [LoggerMessage(
-        EventId = 1001,
-        Level = LogLevel.Information,
-        Message = "CompletenessCheck {CorrelationId} completed with status {CheckStatus} (DegradedReason={DegradedReason}) via {LlmProvider}/{LlmModel} in {TotalLatencyMs:F2}ms (LLM {LlmLatencyMs:F2}ms, Tokens {InputTokenCount}/{OutputTokenCount}) | ClinicalQuestion={ClinicalQuestionStatus}({ClinicalQuestionSource}) SymptomHistory={SymptomHistoryStatus}({SymptomHistorySource}) CurrentMedications={CurrentMedicationsStatus}({CurrentMedicationsSource}) RelevantDiagnostics={RelevantDiagnosticsStatus}({RelevantDiagnosticsSource})")]
-    private static partial void LogCompletenessCheckAudit(
-        ILogger logger,
-        string correlationId,
-        string llmProvider,
-        string llmModel,
-        double totalLatencyMs,
-        double llmLatencyMs,
-        long inputTokenCount,
-        long outputTokenCount,
-        CheckStatus checkStatus,
-        string? degradedReason,
-        CriterionStatus clinicalQuestionStatus,
-        EvidenceSource clinicalQuestionSource,
-        CriterionStatus symptomHistoryStatus,
-        EvidenceSource symptomHistorySource,
-        CriterionStatus currentMedicationsStatus,
-        EvidenceSource currentMedicationsSource,
-        CriterionStatus relevantDiagnosticsStatus,
-        EvidenceSource relevantDiagnosticsSource);
-
     public void Dispose()
     {
         _activitySource.Dispose();
-        _meter.Dispose();
+        _instruments.Meter.Dispose();
+    }
+
+    private sealed record Instruments(
+        Meter Meter,
+        Counter<long> Requests,
+        Counter<long> Degraded,
+        Histogram<double> Duration,
+        Histogram<double> LlmDuration,
+        Counter<long> Tokens,
+        Counter<long> CriteriaOutcomes)
+    {
+        public static Instruments Create()
+        {
+            var meter = new Meter(SourceName);
+            return new Instruments(
+                meter,
+                meter.CreateCounter<long>(
+                    "referral_check.requests",
+                    "{checks}",
+                    "Total referral completeness checks executed."),
+                meter.CreateCounter<long>(
+                    "referral_check.degraded",
+                    "{checks}",
+                    "Total referral completeness checks resulting in Degraded status."),
+                meter.CreateHistogram<double>(
+                    "referral_check.duration",
+                    "ms",
+                    "End-to-end duration of a referral completeness check in milliseconds."),
+                meter.CreateHistogram<double>(
+                    "referral_check.llm.duration",
+                    "ms",
+                    "Stage 2 LLM evaluation duration in milliseconds."),
+                meter.CreateCounter<long>(
+                    "referral_check.llm.tokens",
+                    "{tokens}",
+                    "LLM input and output token counts."),
+                meter.CreateCounter<long>(
+                    "referral_check.criteria.outcomes",
+                    "{criteria}",
+                    "Per-criterion evaluation outcomes."));
+        }
+    }
+
+    private sealed class AuditLogState : IReadOnlyList<KeyValuePair<string, object?>>
+    {
+        private readonly KeyValuePair<string, object?>[] _fields;
+
+        private AuditLogState(KeyValuePair<string, object?>[] fields, string message)
+        {
+            _fields = fields;
+            Message = message;
+        }
+
+        public string Message { get; }
+
+        public int Count => _fields.Length;
+
+        public KeyValuePair<string, object?> this[int index] => _fields[index];
+
+        public IEnumerator<KeyValuePair<string, object?>> GetEnumerator() =>
+            ((IEnumerable<KeyValuePair<string, object?>>)_fields).GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => _fields.GetEnumerator();
+
+        public static AuditLogState Create(
+            CheckReferralResponse response,
+            LlmEvaluationResult llmResult,
+            double totalLatencyMs)
+        {
+            var fields = new List<KeyValuePair<string, object?>>(9 + (response.Criteria.Count * 2))
+            {
+                new("CorrelationId", response.CorrelationId),
+                new("LlmProvider", llmResult.ProviderName),
+                new("LlmModel", llmResult.ModelName),
+                new("TotalLatencyMs", totalLatencyMs),
+                new("LlmLatencyMs", llmResult.LatencyMs),
+                new("InputTokenCount", llmResult.InputTokenCount),
+                new("OutputTokenCount", llmResult.OutputTokenCount),
+                new("CheckStatus", response.Status),
+                new("DegradedReason", response.DegradedReason)
+            };
+
+            foreach (var item in response.Criteria)
+            {
+                fields.Add(new($"{item.Criterion}Status", item.Status));
+                fields.Add(new($"{item.Criterion}Source", item.Source));
+            }
+
+            var criteriaSummary = string.Join(
+                ' ',
+                response.Criteria.Select(item => $"{item.Criterion}={item.Status}({item.Source})"));
+
+            var message = string.Create(
+                CultureInfo.InvariantCulture,
+                $"CompletenessCheck {response.CorrelationId} completed with status {response.Status} (DegradedReason={response.DegradedReason ?? "(null)"}) via {llmResult.ProviderName}/{llmResult.ModelName} in {totalLatencyMs:F2}ms (LLM {llmResult.LatencyMs:F2}ms, Tokens {llmResult.InputTokenCount}/{llmResult.OutputTokenCount}) | {criteriaSummary}");
+
+            return new AuditLogState([.. fields], message);
+        }
     }
 }

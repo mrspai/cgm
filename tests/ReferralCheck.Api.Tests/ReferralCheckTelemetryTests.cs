@@ -292,7 +292,7 @@ public sealed class ReferralCheckTelemetryTests
 
         using var meterListener = new MeterListener
         {
-            InstrumentPublished = (_, listener) => listener.EnableMeasurementEvents(_)
+            InstrumentPublished = (instrument, listener) => listener.EnableMeasurementEvents(instrument)
         };
         meterListener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) =>
             measurements.Add(new CapturedMeasurement(instrument.Name, measurement, ToTagDictionary(tags))));
@@ -541,28 +541,6 @@ public sealed class ReferralCheckTelemetryTests
                 CancellationToken cancellationToken) =>
                 handler(request, cancellationToken);
         }
-
-        private sealed class StubChatClient(
-            Func<IReadOnlyList<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>> handler) : IChatClient
-        {
-            public Task<ChatResponse> GetResponseAsync(
-                IEnumerable<ChatMessage> messages,
-                ChatOptions? options = null,
-                CancellationToken cancellationToken = default) =>
-                handler(messages.ToList(), options, cancellationToken);
-
-            public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-                IEnumerable<ChatMessage> messages,
-                ChatOptions? options = null,
-                CancellationToken cancellationToken = default) =>
-                throw new NotSupportedException();
-
-            public object? GetService(Type serviceType, object? serviceKey = null) => null;
-
-            public void Dispose()
-            {
-            }
-        }
     }
 
     private sealed class RealFhirHttpTestFactory(
@@ -587,27 +565,27 @@ public sealed class ReferralCheckTelemetryTests
                 services.AddSingleton<IChatClient>(new StubChatClient(chatHandler));
             });
         }
+    }
 
-        private sealed class StubChatClient(
-            Func<IReadOnlyList<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>> handler) : IChatClient
+    private sealed class StubChatClient(
+        Func<IReadOnlyList<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>> handler) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            handler(messages.ToList(), options, cancellationToken);
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
         {
-            public Task<ChatResponse> GetResponseAsync(
-                IEnumerable<ChatMessage> messages,
-                ChatOptions? options = null,
-                CancellationToken cancellationToken = default) =>
-                handler(messages.ToList(), options, cancellationToken);
-
-            public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-                IEnumerable<ChatMessage> messages,
-                ChatOptions? options = null,
-                CancellationToken cancellationToken = default) =>
-                throw new NotSupportedException();
-
-            public object? GetService(Type serviceType, object? serviceKey = null) => null;
-
-            public void Dispose()
-            {
-            }
         }
     }
 }
