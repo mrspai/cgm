@@ -6,7 +6,7 @@ When general practitioners (GPs) send referrals to specialist clinics (e.g., car
 Before investing in a full product build, IN-01 needs a focused, 3-hour prototype and automated evaluation harness to prove whether a hybrid EHR + LLM approach can reliably detect missing referral information without causing alert fatigue or violating healthcare compliance boundaries.
 
 ## Solution
-Build a .NET Aspire-orchestrated prototype for **Cardiology referrals** that checks a `ReferralDraft` before it is sent. The system enriches the `ReferralDraft` with structured patient data from a mocked FHIR R4 API (`MockFhirApi`) and evaluates the unstructured referral text using a local LLM via Ollama behind `Microsoft.Extensions.AI` (`IChatClient`).
+Build a .NET Aspire-orchestrated prototype for **Cardiology referrals** that checks a `ReferralDraft` before it is sent. The system enriches the `ReferralDraft` with structured patient data from a mocked FHIR R4 API (`MockFhirApi`) and evaluates the unstructured referral text using a local LLM via Docker Model Runner behind `Microsoft.Extensions.AI` (`IChatClient`).
 
 The prototype returns a structured `CompletenessCheck` containing `CheckStatus` (`Complete`, `Incomplete`, or `Degraded`), per-criterion `CriterionStatus` (`Satisfied`, `Missing`, or `NotEvaluated`), `EvidenceSource` (`Fhir`, `ReferralText`, or `None`), and concise English reasoning. An automated standalone evaluation runner (`ReferralCheck.Eval`) executes a 20-case synthetic English dataset against the live service and reports objective precision, recall, exact-match rate, and latency metrics.
 
@@ -20,12 +20,12 @@ Exact HTTP schemas, FHIR LOINC matching rules, resilience timeouts, seeded patie
 5. As an IN-01 Lead Developer, I want to run an automated evaluation suite of 20 synthetic referrals against the prototype, so that I can measure precision, recall, and latency objectively instead of relying on a cherry-picked demo.
 6. As an IN-01 Lead Developer, I want the evaluation report to highlight specific failure cases, so that I can analyze why the model failed and communicate honest trade-offs to stakeholders.
 7. As an IN-01 Lead Developer, I want full OpenTelemetry distributed tracing and structured audit logging visible in the .NET Aspire Dashboard, so that I can demonstrate PDL-aligned traceability (without logging raw patient data) during the interview.
-8. As an Acme platform engineer, I want the LLM client to sit behind a standard `IChatClient` abstraction, so that the prototype can run locally on Ollama while a future production version can swap to the Acme AI Gateway API with only a DI configuration change.
+8. As an Acme platform engineer, I want the LLM client to sit behind a standard `IChatClient` abstraction, so that the prototype can run locally on Docker Model Runner while a future production version can swap to the Acme AI Gateway API with only a configuration change.
 
 ## Architecture & Scope
 
 ### Modules
-- **AppHost (`src/apphost.cs`, single-file .NET Aspire AppHost):** Orchestrates `MockFhirApi` and `ReferralCheck.Api` with unified service discovery, OpenTelemetry Dashboard, and local host Ollama wiring (`qwen2.5:7b` by default, configurable endpoint/model)—no separate `AppHost` `.csproj`.
+- **AppHost (`src/apphost.cs`, single-file .NET Aspire AppHost):** Orchestrates `MockFhirApi` and `ReferralCheck.Api` with unified service discovery, OpenTelemetry Dashboard, and Docker Model Runner wiring (`http://localhost:12434/engines/llama.cpp/v1`, `ai/qwen2.5:7B-Q4_K_M` by default, configurable endpoint/model)—no separate `AppHost` `.csproj`.
 - **ServiceDefaults (`src/ServiceDefaults`):** Shared OpenTelemetry tracing, metrics, health checks, service discovery, and HTTP resilience.
 - **MockFhirApi (`src/MockFhirApi`):** FastEndpoints API serving synthetic FHIR R4 `Bundle` responses for medications and observations.
 - **ReferralCheck.Api (`src/ReferralCheck.Api`):** Core orchestration service exposing `POST /api/referrals/check` (deterministic FHIR check first, structured `IChatClient` check second, non-blocking `Degraded` fallback, and PDL-safe audit telemetry).
@@ -42,7 +42,7 @@ Canonical domain terms are defined in [`GLOSSARY.md`](../GLOSSARY.md). Every `Re
 4. `RelevantDiagnostics` — Finalized cardiology-relevant FHIR `Observation` within 180 days, or explicitly stated in text (including English clinical shorthand like *"ECG NAD"* or *"BP 130/80"*).
 
 ### Local vs. Production Integration Boundaries
-- **AI Prototype (In Scope):** Local host Ollama consumed through `Microsoft.Extensions.AI` (`IChatClient`), with a config-only provider switch to an OpenAI-compatible endpoint.
+- **AI Prototype (In Scope):** Docker Model Runner (OpenAI-compatible API) consumed through `Microsoft.Extensions.AI` (`IChatClient`), with a config-only endpoint/model/API-key switch to an external OpenAI-compatible gateway.
 - **AI Production (Target Architecture):** Acme AI Gateway (Swedish data centre) accessed via an OpenAI-compatible `IChatClient` configuration without changing domain logic.
 - **EHR Production (Target Architecture):** Acme EHR exposes FHIR R4 REST (patients, referrals, observations, notes) and HL7 v2 lab messages; in production, HL7 v2 lab feeds normalize into the FHIR `Observation` / read model used by `RelevantDiagnostics`. In the prototype, `MockFhirApi` serves synthetic FHIR R4 responses directly.
 
@@ -56,7 +56,7 @@ Canonical domain terms are defined in [`GLOSSARY.md`](../GLOSSARY.md). Every `Re
 
 ## Out of Scope
 - Production integration with the Acme AI Gateway API or real EHR FHIR/HL7 v2 endpoints.
-- Dockerized Ollama container orchestration inside `AppHost` (local host Ollama + OpenAI-compatible config switch is sufficient for the 3-hour prototype).
+- Ollama (local installation or Dockerized Ollama container orchestration inside `AppHost`)—Docker Model Runner's OpenAI-compatible endpoint wired in `AppHost` is used instead.
 - Authentication, authorization (SITHS/BankID), and real PDL persistent audit storage.
 - Frontend UI (the Aspire Dashboard, `.http` demo requests, and Eval CLI output serve as the demo surface).
 - Specialties other than Cardiology, and non-English referral text.
@@ -64,7 +64,7 @@ Canonical domain terms are defined in [`GLOSSARY.md`](../GLOSSARY.md). Every `Re
 - Real patient data of any kind.
 
 ## Settled Decisions
-- **LLM Provider Strategy:** Local host Ollama by default (`qwen2.5:7b`, configurable) plus a configuration/DI switch in `ReferralCheck.Api` to target an OpenAI-compatible / Acme AI Gateway API behind `IChatClient` with zero domain changes.
+- **LLM Provider Strategy:** Docker Model Runner wired in `AppHost` by default (`http://localhost:12434/engines/llama.cpp/v1`, `ai/qwen2.5:7B-Q4_K_M`, configurable) via `Microsoft.Extensions.AI` (`IChatClient` OpenAI-compatible client), allowing a configuration-only switch (endpoint, model, API key) to the Acme AI Gateway API in production with zero domain or provider-code changes.
 - **Language:** English-only for all 20 synthetic `ReferralDraft` cases and `CompletenessCheck` explanations.
 - **Hybrid Precedence & Fallback:** Per [`ADR-0001`](adr/0001-hybrid-fhir-llm-completeness-check.md)—qualifying FHIR data short-circuits to `EvidenceSource = Fhir`; any AI or FHIR outage returns HTTP 200 with `CheckStatus = Degraded`, `DegradedReason`, and `CriterionStatus = NotEvaluated` for unevaluated criteria.
 - **PDL Telemetry Boundary:** Exclude both raw `ReferralDraft` text and `patientId` from all OTel traces, metrics, and structured logs (including HTTP client query logs).

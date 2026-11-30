@@ -40,7 +40,7 @@ Read before writing or modifying any .NET code.
 - **Pragmatic DDD:** Encapsulate state transitions and invariants via `private set` and domain/factory methods where behavior warrants it. Only introduce Value Objects when they carry real validation or domain logic—keep simple IDs and strings as primitives.
 - **Anti-Corruption Layer (ACL):**
   - **External HTTP (e.g., FHIR):** Use Refit (`AddRefitClient<T>()`) or typed `HttpClient` configured via ServiceDefaults so external schemas translate cleanly at the boundary.
-  - **LLM Boundary:** Consume models strictly through `Microsoft.Extensions.AI.IChatClient` with strict JSON structured output (`GetResponseAsync<T>` / `ChatResponseFormat.ForJsonSchema`). Keep prompt construction, structured JSON schema, and fallback logic isolated inside the evaluator slice so swapping local Ollama for Acme AI Gateway is a DI change only.
+  - **LLM Boundary:** Consume models strictly through `Microsoft.Extensions.AI.IChatClient` (OpenAI-compatible client) with strict JSON structured output (`GetResponseAsync<T>` / `ChatResponseFormat.ForJsonSchema`). Keep prompt construction, structured JSON schema, and fallback logic isolated inside the evaluator slice so swapping local Docker Model Runner for Acme AI Gateway is a configuration change (endpoint, model, API key) only.
 
 ---
 

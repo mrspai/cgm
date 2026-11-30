@@ -33,12 +33,12 @@ Operating instructions for coding agents. Read before every task.
 ### Stack
 - **Language / SDK:** C# / .NET 11.0 (`TreatWarningsAsErrors=true`, file-scoped namespaces)
 - **APIs & Orchestration:** FastEndpoints (v7+) on ASP.NET Core, .NET Aspire (`AppHost`, `ServiceDefaults`)
-- **AI Abstraction:** `Microsoft.Extensions.AI` (`IChatClient`) backed locally by host Ollama (`OllamaSharp`) with a config-only switch to an OpenAI-compatible / Acme AI Gateway API
+- **AI Abstraction:** `Microsoft.Extensions.AI` (`IChatClient`) using an OpenAI-compatible client backed locally by Docker Model Runner (`http://localhost:12434/engines/llama.cpp/v1`, `ai/qwen2.5:7B-Q4_K_M`) with a config-only switch (endpoint/model/API key) to the Acme AI Gateway API
 - **HTTP Clients:** Refit or typed `HttpClient` with ServiceDefaults resilience
 - **Testing & Eval:** xUnit (`Microsoft.Testing.Platform`), plus `ReferralCheck.Eval` (20-case synthetic dataset)
 
 ### Planned Layout (per `docs/PRD.md`)
-- `src/apphost.cs` — Single-file .NET Aspire AppHost (`MockFhirApi`, `ReferralCheck.Api`, local Ollama endpoint config; no separate `AppHost` project)
+- `src/apphost.cs` — Single-file .NET Aspire AppHost (`MockFhirApi`, `ReferralCheck.Api`, Docker Model Runner endpoint/model wiring; no separate `AppHost` project)
 - `src/ServiceDefaults/` — Shared OpenTelemetry, health checks, service discovery, HTTP resilience
 - `src/MockFhirApi/` — FastEndpoints API serving synthetic FHIR R4 medications and diagnostics
 - `src/ReferralCheck.Api/` — Core validation API (deterministic FHIR check first, then `IChatClient` structured evaluation, plus PDL-safe audit logging)

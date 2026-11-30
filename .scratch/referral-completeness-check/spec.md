@@ -13,7 +13,7 @@ All application code lives under `src/` and test projects under `tests/`:
 - **`src/apphost.cs` (single-file .NET Aspire AppHost):**
   - Single-file .NET 11 Aspire AppHost in `src/` root (no separate `AppHost` `.csproj`).
   - Orchestrates `src/MockFhirApi` and `src/ReferralCheck.Api` with Aspire service discovery and the OpenTelemetry Dashboard.
-  - Passes local host Ollama configuration by default (`Endpoint = http://localhost:11434`, `Model = qwen2.5:7b`, configurable via Aspire parameters / configuration).
+  - Wires Docker Model Runner's OpenAI-compatible endpoint into `ReferralCheck.Api` via Aspire external service / resource & parameter configuration (`Endpoint = http://localhost:12434/engines/llama.cpp/v1`, `Model = ai/qwen2.5:7B-Q4_K_M`, configurable via Aspire parameters / configuration).
 - **`src/ServiceDefaults`:**
   - Shared OpenTelemetry tracing, metrics, health checks, service discovery, and HTTP resilience (`AddServiceDefaults()`, `MapDefaultEndpoints()`).
 - **`src/MockFhirApi`:**
@@ -21,7 +21,7 @@ All application code lives under `src/` and test projects under `tests/`:
   - Seeded observation timestamps are computed relative to `TimeProvider.GetUtcNow()` so synthetic data never rots over time.
 - **`src/ReferralCheck.Api`:**
   - FastEndpoints (v7+) vertical-slice API exposing `POST /api/referrals/check`.
-  - Registers `IChatClient` via a clean provider config switch (`Llm:Provider = Ollama | OpenAI`) supporting local host Ollama (`OllamaSharp`) and an OpenAI-compatible / Acme AI Gateway endpoint (endpoint, model, API key) with zero domain logic changes.
+  - Registers an OpenAI-compatible `IChatClient` (`Microsoft.Extensions.AI.OpenAI`) configured via `Llm` options (`Endpoint`, `Model`, optional `ApiKey`), targeting local Docker Model Runner by default and supporting the Acme AI Gateway with zero code changes.
 - **`src/ReferralCheck.Eval`:**
   - Standalone console application (excluded from `dotnet test`) that executes the 20-case synthetic English dataset against a running `ReferralCheck.Api` over HTTP and writes Markdown and JSON reports.
 
@@ -148,7 +148,7 @@ All API JSON responses serialize enums as strings using `JsonStringEnumConverter
 
 ## 7. Automated Testing Seams (`dotnet test`)
 
-Tests verify **external behavior and contracts only** (never prompt wording, private helpers, or internal mock call counts), use `CultureInfo.InvariantCulture`, and never require live Ollama inference:
+Tests verify **external behavior and contracts only** (never prompt wording, private helpers, or internal mock call counts), use `CultureInfo.InvariantCulture`, and never require live Docker Model Runner inference:
 
 1. **`MockFhirApi.Tests` (`WebApplicationFactory`):** Verify `GET /fhir/MedicationStatement` and `GET /fhir/Observation` return valid FHIR R4 `Bundle` payloads for all 6 canonical synthetic patients (with `TimeProvider`-relative timestamps) and empty bundles for unknown patients.
 2. **`ReferralCheck.Api.Tests` (`WebApplicationFactory`):** Send real HTTP requests to `POST /api/referrals/check`, replacing only the three external boundaries in DI (`IChatClient`, FHIR HTTP client boundary, and `TimeProvider`):
