@@ -1,6 +1,22 @@
 using System.Net.Http.Json;
+using Polly.Timeout;
 
 namespace ReferralCheck.Api.Features.CheckReferral;
+
+/// <summary>
+/// Outcome of querying a single FHIR R4 endpoint, preserving partial availability.
+/// </summary>
+public sealed record FhirEndpointOutcome<TResource>(
+    bool Succeeded,
+    IReadOnlyList<TResource> Resources,
+    bool TimedOut);
+
+/// <summary>
+/// Combined Stage 1 FHIR R4 medication and observation query outcomes.
+/// </summary>
+public sealed record FhirPatientEvidence(
+    FhirEndpointOutcome<MedicationStatementDto> Medications,
+    FhirEndpointOutcome<ObservationDto> Observations);
 
 /// <summary>
 /// Minimal FHIR R4 searchset Bundle DTO for ACL deserialization.
@@ -46,32 +62,48 @@ public sealed record CodingDto(string? System, string? Code);
 /// </summary>
 public sealed class FhirClient(HttpClient httpClient)
 {
-    public async Task<(IReadOnlyList<MedicationStatementDto> Medications, IReadOnlyList<ObservationDto> Observations)>
-        GetPatientEvidenceAsync(string patientId, CancellationToken ct)
+    public async Task<FhirPatientEvidence> GetPatientEvidenceAsync(string patientId, CancellationToken ct)
     {
         var escapedPatientId = Uri.EscapeDataString(patientId);
-        var medsTask = GetBundleResourcesAsync<MedicationStatementDto>(
+        var medsTask = TryGetBundleResourcesAsync<MedicationStatementDto>(
             $"/fhir/MedicationStatement?patient={escapedPatientId}", ct);
-        var obsTask = GetBundleResourcesAsync<ObservationDto>(
+        var obsTask = TryGetBundleResourcesAsync<ObservationDto>(
             $"/fhir/Observation?patient={escapedPatientId}", ct);
 
         await Task.WhenAll(medsTask, obsTask);
-        return (await medsTask, await obsTask);
+        return new FhirPatientEvidence(await medsTask, await obsTask);
     }
 
-    private async Task<IReadOnlyList<TResource>> GetBundleResourcesAsync<TResource>(
+    private async Task<FhirEndpointOutcome<TResource>> TryGetBundleResourcesAsync<TResource>(
         string requestUri,
         CancellationToken ct)
     {
-        var bundle = await httpClient.GetFromJsonAsync<FhirBundleDto<TResource>>(requestUri, ct);
-        if (bundle?.Entry is null || bundle.Entry.Count == 0)
+        try
         {
-            return [];
-        }
+            var bundle = await httpClient.GetFromJsonAsync<FhirBundleDto<TResource>>(requestUri, ct);
+            if (bundle?.Entry is null || bundle.Entry.Count == 0)
+            {
+                return new FhirEndpointOutcome<TResource>(Succeeded: true, [], TimedOut: false);
+            }
 
-        return bundle.Entry
-            .Where(e => e.Resource is not null)
-            .Select(e => e.Resource!)
-            .ToArray();
+            var resources = bundle.Entry
+                .Where(e => e.Resource is not null)
+                .Select(e => e.Resource!)
+                .ToArray();
+
+            return new FhirEndpointOutcome<TResource>(Succeeded: true, resources, TimedOut: false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is TimeoutRejectedException or OperationCanceledException)
+        {
+            return new FhirEndpointOutcome<TResource>(Succeeded: false, [], TimedOut: true);
+        }
+        catch (Exception)
+        {
+            return new FhirEndpointOutcome<TResource>(Succeeded: false, [], TimedOut: false);
+        }
     }
 }

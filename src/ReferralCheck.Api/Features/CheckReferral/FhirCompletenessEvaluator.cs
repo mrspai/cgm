@@ -4,6 +4,14 @@ using System.Globalization;
 namespace ReferralCheck.Api.Features.CheckReferral;
 
 /// <summary>
+/// Stage 1 deterministic FHIR evaluation outcome including partial degradation state.
+/// </summary>
+public sealed record FhirEvaluationResult(
+    IReadOnlyDictionary<CompletenessCriterion, CriterionResult> SatisfiedCriteria,
+    bool IsDegraded,
+    string? DegradedReason);
+
+/// <summary>
 /// Evaluates Stage 1 deterministic FHIR R4 rules for CurrentMedications and RelevantDiagnostics.
 /// </summary>
 public sealed class FhirCompletenessEvaluator(FhirClient fhirClient, TimeProvider timeProvider)
@@ -28,16 +36,16 @@ public sealed class FhirCompletenessEvaluator(FhirClient fhirClient, TimeProvide
             "2160-0"   // Creatinine
         }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    public async Task<IReadOnlyDictionary<CompletenessCriterion, CriterionResult>> EvaluateAsync(
+    public async Task<FhirEvaluationResult> EvaluateAsync(
         string patientId,
         CancellationToken ct)
     {
-        var (medications, observations) = await fhirClient.GetPatientEvidenceAsync(patientId, ct);
+        var evidence = await fhirClient.GetPatientEvidenceAsync(patientId, ct);
         var now = timeProvider.GetUtcNow();
 
         var satisfied = new Dictionary<CompletenessCriterion, CriterionResult>(2);
 
-        if (medications.Any(IsQualifyingMedication))
+        if (evidence.Medications.Succeeded && evidence.Medications.Resources.Any(IsQualifyingMedication))
         {
             satisfied[CompletenessCriterion.CurrentMedications] = new CriterionResult(
                 CompletenessCriterion.CurrentMedications,
@@ -46,7 +54,7 @@ public sealed class FhirCompletenessEvaluator(FhirClient fhirClient, TimeProvide
                 "Active medication record found in FHIR EHR.");
         }
 
-        if (observations.Any(obs => IsQualifyingObservation(obs, now)))
+        if (evidence.Observations.Succeeded && evidence.Observations.Resources.Any(obs => IsQualifyingObservation(obs, now)))
         {
             satisfied[CompletenessCriterion.RelevantDiagnostics] = new CriterionResult(
                 CompletenessCriterion.RelevantDiagnostics,
@@ -55,7 +63,37 @@ public sealed class FhirCompletenessEvaluator(FhirClient fhirClient, TimeProvide
                 "Recent finalized cardiology observation found in FHIR EHR.");
         }
 
-        return satisfied;
+        var degradedReason = BuildDegradedReason(evidence);
+        return new FhirEvaluationResult(satisfied, degradedReason is not null, degradedReason);
+    }
+
+    private static string? BuildDegradedReason(FhirPatientEvidence evidence)
+    {
+        var medsFailed = !evidence.Medications.Succeeded;
+        var obsFailed = !evidence.Observations.Succeeded;
+
+        if (!medsFailed && !obsFailed)
+        {
+            return null;
+        }
+
+        if (medsFailed && obsFailed)
+        {
+            return evidence.Medications.TimedOut && evidence.Observations.TimedOut
+                ? "FHIR EHR medication and observation checks timed out."
+                : "FHIR EHR medication and observation checks were unavailable.";
+        }
+
+        if (medsFailed)
+        {
+            return evidence.Medications.TimedOut
+                ? "FHIR EHR medication check timed out."
+                : "FHIR EHR medication check was unavailable.";
+        }
+
+        return evidence.Observations.TimedOut
+            ? "FHIR EHR observation check timed out."
+            : "FHIR EHR observation check was unavailable.";
     }
 
     private static bool IsQualifyingMedication(MedicationStatementDto medication) =>

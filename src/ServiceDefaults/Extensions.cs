@@ -30,8 +30,8 @@ public static class ServiceDefaultsExtensions
             http.AddServiceDiscovery();
         });
 
-        // Prevent HttpClient request URI logs from exposing query strings such as ?patient={patientId}.
-        builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
+        // Suppress HttpClient request URI logs so query strings such as ?patient={patientId} are never logged at any level.
+        builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.None);
 
         return builder;
     }
@@ -48,7 +48,8 @@ public static class ServiceDefaultsExtensions
         builder.Services.AddOpenTelemetry()
             .WithMetrics(metrics =>
             {
-                metrics.AddAspNetCoreInstrumentation()
+                metrics.AddMeter(builder.Environment.ApplicationName)
+                    .AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation();
             })

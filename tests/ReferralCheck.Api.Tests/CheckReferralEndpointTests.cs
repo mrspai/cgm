@@ -144,6 +144,376 @@ public sealed class CheckReferralEndpointTests : IDisposable
         Assert.Equal("None", criteria[3].GetProperty("source").GetString());
     }
 
+    [Fact]
+    public async Task PostCheckReferral_LlmThrowsException_ReturnsDegradedWithNotEvaluatedCriteria()
+    {
+        _factory.ChatHandler = (_, _, _) =>
+            Task.FromException<ChatResponse>(new HttpRequestException("Connection refused to model runner"));
+
+        var ct = TestContext.Current.CancellationToken;
+        var response = await _client.PostAsJsonAsync(
+            "/api/referrals/check",
+            new
+            {
+                patientId = "pat-empty",
+                referralText = "67-year-old man with chest pain on exertion for 3 months. Please assess.",
+                correlationId = "corr-llm-ex-1"
+            },
+            ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var root = doc.RootElement;
+
+        Assert.Equal("corr-llm-ex-1", root.GetProperty("correlationId").GetString());
+        Assert.Equal("Degraded", root.GetProperty("status").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("degradedReason").GetString()));
+        Assert.Equal(0, root.GetProperty("missingCount").GetInt32());
+
+        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
+        Assert.Equal(4, criteria.Count);
+        foreach (var item in criteria)
+        {
+            Assert.Equal("NotEvaluated", item.GetProperty("status").GetString());
+            Assert.Equal("None", item.GetProperty("source").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(item.GetProperty("reason").GetString()));
+        }
+    }
+
+    [Fact]
+    public async Task PostCheckReferral_LlmTimesOutWithActiveFhirMeds_PreservesFhirAndMarksRemainingNotEvaluated()
+    {
+        _factory.FhirHandler = (req, _) =>
+        {
+            if (req.RequestUri?.AbsolutePath == "/fhir/MedicationStatement")
+            {
+                var medsPayload = new
+                {
+                    resourceType = "Bundle",
+                    type = "searchset",
+                    entry = new[]
+                    {
+                        new
+                        {
+                            resource = new
+                            {
+                                resourceType = "MedicationStatement",
+                                id = "med-1",
+                                status = "active",
+                                medicationCodeableConcept = new { text = "Atorvastatin 40 mg daily" }
+                            }
+                        }
+                    }
+                };
+                return Task.FromResult(ReferralCheckTestFactory.JsonResponse(medsPayload));
+            }
+
+            return Task.FromResult(ReferralCheckTestFactory.EmptyBundleResponse(req));
+        };
+
+        _factory.ChatHandler = (_, _, _) =>
+            Task.FromException<ChatResponse>(new TaskCanceledException("The request timed out."));
+
+        var ct = TestContext.Current.CancellationToken;
+        var response = await _client.PostAsJsonAsync(
+            "/api/referrals/check",
+            new
+            {
+                patientId = "pat-active-meds-only",
+                referralText = "67-year-old man with chest pain on exertion for 3 months. Question: CAD?",
+                correlationId = "corr-llm-timeout-1"
+            },
+            ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var root = doc.RootElement;
+
+        Assert.Equal("Degraded", root.GetProperty("status").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("degradedReason").GetString()));
+        Assert.Equal(0, root.GetProperty("missingCount").GetInt32());
+
+        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
+        Assert.Equal("NotEvaluated", criteria[0].GetProperty("status").GetString());
+        Assert.Equal("None", criteria[0].GetProperty("source").GetString());
+        Assert.Equal("NotEvaluated", criteria[1].GetProperty("status").GetString());
+        Assert.Equal("None", criteria[1].GetProperty("source").GetString());
+        Assert.Equal("Satisfied", criteria[2].GetProperty("status").GetString());
+        Assert.Equal("Fhir", criteria[2].GetProperty("source").GetString());
+        Assert.Equal("NotEvaluated", criteria[3].GetProperty("status").GetString());
+        Assert.Equal("None", criteria[3].GetProperty("source").GetString());
+    }
+
+    [Theory]
+    [InlineData("{not valid json")]
+    [InlineData("Sure, the referral looks incomplete.")]
+    [InlineData("{}")]
+    [InlineData("""{"criteria":null}""")]
+    public async Task PostCheckReferral_LlmReturnsMalformedOrSchemaInvalidJson_ReturnsDegradedWithJsonParseReason(
+        string rawAssistantContent)
+    {
+        _factory.ChatHandler = (_, _, _) =>
+            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, rawAssistantContent)));
+
+        var ct = TestContext.Current.CancellationToken;
+        var response = await _client.PostAsJsonAsync(
+            "/api/referrals/check",
+            new
+            {
+                patientId = "pat-empty",
+                referralText = "67-year-old man with chest pain on exertion for 3 months. Please assess.",
+                correlationId = "corr-llm-bad-json"
+            },
+            ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var root = doc.RootElement;
+
+        Assert.Equal("Degraded", root.GetProperty("status").GetString());
+        var degradedReason = root.GetProperty("degradedReason").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(degradedReason));
+        Assert.Contains("json", degradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, root.GetProperty("missingCount").GetInt32());
+
+        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
+        Assert.Equal(4, criteria.Count);
+        foreach (var item in criteria)
+        {
+            Assert.Equal("NotEvaluated", item.GetProperty("status").GetString());
+            Assert.Equal("None", item.GetProperty("source").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(item.GetProperty("reason").GetString()));
+        }
+    }
+
+    [Fact]
+    public async Task PostCheckReferral_FullFhirFailure_ReturnsDegradedAndEvaluatesAllCriteriaViaLlm()
+    {
+        _factory.FhirHandler = (_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+
+        _factory.ChatHandler = (_, _, _) => Task.FromResult(CreateLlmResponse(
+            clinicalQuestion: true,
+            symptomHistory: true,
+            currentMedications: true,
+            relevantDiagnostics: false));
+
+        var ct = TestContext.Current.CancellationToken;
+        var response = await _client.PostAsJsonAsync(
+            "/api/referrals/check",
+            new
+            {
+                patientId = "pat-active-meds-and-ecg",
+                referralText = "67yo man with 3m exertional chest pain. No regular medications. Question: evaluate CAD?",
+                correlationId = "corr-fhir-full-fail"
+            },
+            ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var root = doc.RootElement;
+
+        Assert.Equal("Degraded", root.GetProperty("status").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("degradedReason").GetString()));
+        Assert.Equal(1, root.GetProperty("missingCount").GetInt32());
+
+        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
+        Assert.Equal("Satisfied", criteria[0].GetProperty("status").GetString());
+        Assert.Equal("ReferralText", criteria[0].GetProperty("source").GetString());
+        Assert.Equal("Satisfied", criteria[1].GetProperty("status").GetString());
+        Assert.Equal("ReferralText", criteria[1].GetProperty("source").GetString());
+        Assert.Equal("Satisfied", criteria[2].GetProperty("status").GetString());
+        Assert.Equal("ReferralText", criteria[2].GetProperty("source").GetString());
+        Assert.Equal("Missing", criteria[3].GetProperty("status").GetString());
+        Assert.Equal("None", criteria[3].GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public async Task PostCheckReferral_PartialFhirFailureObservationFails_PreservesActiveMedsAndDefersDiagnosticsToLlm()
+    {
+        _factory.FhirHandler = (req, _) =>
+        {
+            if (req.RequestUri?.AbsolutePath == "/fhir/MedicationStatement")
+            {
+                var medsPayload = new
+                {
+                    resourceType = "Bundle",
+                    type = "searchset",
+                    entry = new[]
+                    {
+                        new
+                        {
+                            resource = new
+                            {
+                                resourceType = "MedicationStatement",
+                                id = "med-1",
+                                status = "active",
+                                medicationCodeableConcept = new { text = "Bisoprolol 5 mg daily" }
+                            }
+                        }
+                    }
+                };
+                return Task.FromResult(ReferralCheckTestFactory.JsonResponse(medsPayload));
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        };
+
+        // LLM says CurrentMedications=false to prove FHIR precedence still holds during partial failure,
+        // while RelevantDiagnostics=true from ReferralText shorthand ("ECG NAD").
+        _factory.ChatHandler = (_, _, _) => Task.FromResult(CreateLlmResponse(
+            clinicalQuestion: true,
+            symptomHistory: true,
+            currentMedications: false,
+            relevantDiagnostics: true));
+
+        var ct = TestContext.Current.CancellationToken;
+        var response = await _client.PostAsJsonAsync(
+            "/api/referrals/check",
+            new
+            {
+                patientId = "pat-active-meds-only",
+                referralText = "67yo man with 3m exertional chest pain. ECG NAD. Question: CAD workup?",
+                correlationId = "corr-fhir-partial-obs-fail"
+            },
+            ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var root = doc.RootElement;
+
+        Assert.Equal("Degraded", root.GetProperty("status").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("degradedReason").GetString()));
+        Assert.Equal(0, root.GetProperty("missingCount").GetInt32());
+
+        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
+        Assert.Equal("Satisfied", criteria[2].GetProperty("status").GetString());
+        Assert.Equal("Fhir", criteria[2].GetProperty("source").GetString());
+        Assert.Equal("Satisfied", criteria[3].GetProperty("status").GetString());
+        Assert.Equal("ReferralText", criteria[3].GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public async Task PostCheckReferral_PartialFhirFailureMedicationTimesOut_PreservesDiagnosticsAndDefersMedsToLlm()
+    {
+        _factory.FhirHandler = (req, _) =>
+        {
+            if (req.RequestUri?.AbsolutePath == "/fhir/MedicationStatement")
+            {
+                return Task.FromException<HttpResponseMessage>(new TaskCanceledException("FHIR medication timeout"));
+            }
+
+            var obsPayload = new
+            {
+                resourceType = "Bundle",
+                type = "searchset",
+                entry = new[]
+                {
+                    new
+                    {
+                        resource = new
+                        {
+                            resourceType = "Observation",
+                            id = "obs-1",
+                            status = "final",
+                            code = new
+                            {
+                                coding = new[]
+                                {
+                                    new { system = "http://loinc.org", code = "11524-6", display = "ECG" }
+                                }
+                            },
+                            effectiveDateTime = _factory.UtcNow.AddDays(-10).ToString("O"),
+                            valueString = "Normal sinus rhythm"
+                        }
+                    }
+                }
+            };
+            return Task.FromResult(ReferralCheckTestFactory.JsonResponse(obsPayload));
+        };
+
+        _factory.ChatHandler = (_, _, _) => Task.FromResult(CreateLlmResponse(
+            clinicalQuestion: true,
+            symptomHistory: true,
+            currentMedications: false,
+            relevantDiagnostics: false));
+
+        var ct = TestContext.Current.CancellationToken;
+        var response = await _client.PostAsJsonAsync(
+            "/api/referrals/check",
+            new
+            {
+                patientId = "pat-recent-diag-only",
+                referralText = "67yo man with 3m exertional chest pain. Question: evaluate CAD?",
+                correlationId = "corr-fhir-partial-med-timeout"
+            },
+            ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var root = doc.RootElement;
+
+        Assert.Equal("Degraded", root.GetProperty("status").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("degradedReason").GetString()));
+        Assert.Equal(1, root.GetProperty("missingCount").GetInt32());
+
+        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
+        Assert.Equal("Missing", criteria[2].GetProperty("status").GetString());
+        Assert.Equal("None", criteria[2].GetProperty("source").GetString());
+        Assert.Equal("Satisfied", criteria[3].GetProperty("status").GetString());
+        Assert.Equal("Fhir", criteria[3].GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public async Task PostCheckReferral_CombinedFhirAndLlmFailure_ReturnsDegradedWithAllNotEvaluatedAndCombinedReason()
+    {
+        _factory.FhirHandler = (_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+
+        _factory.ChatHandler = (_, _, _) =>
+            Task.FromException<ChatResponse>(new HttpRequestException("Model runner unreachable"));
+
+        var ct = TestContext.Current.CancellationToken;
+        var response = await _client.PostAsJsonAsync(
+            "/api/referrals/check",
+            new
+            {
+                patientId = "pat-active-meds-and-ecg",
+                referralText = "67yo man with 3m exertional chest pain. Question: evaluate CAD?",
+                correlationId = "corr-combined-fail"
+            },
+            ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var root = doc.RootElement;
+
+        Assert.Equal("corr-combined-fail", root.GetProperty("correlationId").GetString());
+        Assert.Equal("Degraded", root.GetProperty("status").GetString());
+        Assert.Equal(0, root.GetProperty("missingCount").GetInt32());
+
+        var degradedReason = root.GetProperty("degradedReason").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(degradedReason));
+        Assert.Contains("fhir", degradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ai", degradedReason, StringComparison.OrdinalIgnoreCase);
+
+        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
+        Assert.Equal(4, criteria.Count);
+        foreach (var item in criteria)
+        {
+            Assert.Equal("NotEvaluated", item.GetProperty("status").GetString());
+            Assert.Equal("None", item.GetProperty("source").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(item.GetProperty("reason").GetString()));
+        }
+    }
+
     private static ChatResponse CreateLlmResponse(
         bool clinicalQuestion,
         bool symptomHistory,

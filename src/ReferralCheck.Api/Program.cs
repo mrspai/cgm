@@ -80,6 +80,7 @@ builder.Services.AddSingleton<IChatClient>(sp =>
         .AsIChatClient();
 });
 
+builder.Services.AddSingleton<ReferralCheckTelemetry>();
 builder.Services.AddScoped<FhirCompletenessEvaluator>();
 builder.Services.AddScoped<LlmCompletenessEvaluator>();
 
