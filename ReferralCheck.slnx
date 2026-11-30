@@ -4,9 +4,11 @@
     <File Path="src\apphost.cs" />
     <Project Path="src/MockFhirApi/MockFhirApi.csproj" />
     <Project Path="src/ReferralCheck.Api/ReferralCheck.Api.csproj" />
+    <Project Path="src/ReferralCheck.Eval/ReferralCheck.Eval.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MockFhirApi.Tests/MockFhirApi.Tests.csproj" />
     <Project Path="tests/ReferralCheck.Api.Tests/ReferralCheck.Api.Tests.csproj" />
+    <Project Path="tests/ReferralCheck.Eval.Tests/ReferralCheck.Eval.Tests.csproj" />
   </Folder>
 </Solution>
