@@ -1,6 +1,6 @@
 # Referral Completeness Check Prototype — Implementation Spec
 
-Status: ready-for-agent
+Status: done
 
 Canonical context and business rationale live in [`docs/PRD.md`](../../docs/PRD.md), [`GLOSSARY.md`](../../GLOSSARY.md), and [`docs/adr/0001-hybrid-fhir-llm-completeness-check.md`](../../docs/adr/0001-hybrid-fhir-llm-completeness-check.md). This document is the single source of truth for exact API schemas, FHIR matching rules, resilience settings, telemetry boundaries, evaluation scoring, and automated test seams.
 
