@@ -5,7 +5,7 @@ using Xunit;
 
 namespace MockFhirApi.Tests;
 
-public sealed class MedicationStatementEndpointTests(WebApplicationFactory<Program> factory)
+public sealed class GetMedicationStatementEndpointTests(WebApplicationFactory<Program> factory)
     : IClassFixture<WebApplicationFactory<Program>>
 {
     private readonly HttpClient _client = factory.CreateClient();

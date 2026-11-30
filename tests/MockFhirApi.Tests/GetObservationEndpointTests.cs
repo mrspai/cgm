@@ -8,14 +8,14 @@ using Xunit;
 
 namespace MockFhirApi.Tests;
 
-public sealed class ObservationEndpointTests : IClassFixture<WebApplicationFactory<Program>>, IDisposable
+public sealed class GetObservationEndpointTests : IClassFixture<WebApplicationFactory<Program>>, IDisposable
 {
     private static readonly DateTimeOffset FixedUtcNow = new(2026, 11, 30, 10, 0, 0, TimeSpan.Zero);
 
     private readonly WebApplicationFactory<Program> _customFactory;
     private readonly HttpClient _client;
 
-    public ObservationEndpointTests(WebApplicationFactory<Program> factory)
+    public GetObservationEndpointTests(WebApplicationFactory<Program> factory)
     {
         _customFactory = factory.WithWebHostBuilder(builder =>
         {
