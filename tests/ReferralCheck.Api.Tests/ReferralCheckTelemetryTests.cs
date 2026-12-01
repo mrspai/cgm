@@ -14,8 +14,9 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 using ReferralCheck.Api.Features.CheckReferral;
 using Xunit;
 
@@ -24,112 +25,64 @@ namespace ReferralCheck.Api.Tests;
 public sealed class ReferralCheckTelemetryTests
 {
     [Fact]
-    public async Task PostCheckReferral_NormalCheck_EmitsSpanAttributesMetricsAndStructuredAuditLog()
+    public void RecordCheck_NormalCheck_EmitsSpanAttributesMetricsAndStructuredAuditLog()
     {
         var logCapture = new InMemoryLoggerProvider();
         var activities = new ConcurrentBag<Activity>();
         var measurements = new ConcurrentBag<CapturedMeasurement>();
 
-        using var activityListener = new ActivityListener
+        using var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        var meterFactory = services.GetRequiredService<IMeterFactory>();
+
+        using var activityListener = CreateActivityListener(activities);
+        using var meterListener = CreateMeterListener(measurements, meterFactory);
+        using var loggerFactory = LoggerFactory.Create(b => b.AddProvider(logCapture));
+        using var telemetry = new ReferralCheckTelemetry(
+            loggerFactory.CreateLogger<ReferralCheckTelemetry>(),
+            meterFactory);
+
+        var response = new CheckReferralResponse(
+            CorrelationId: "corr-telemetry-001",
+            Status: CheckStatus.Incomplete,
+            DegradedReason: null,
+            MissingCount: 1,
+            Criteria:
+            [
+                new(CompletenessCriterion.ClinicalQuestion, CriterionStatus.Satisfied, EvidenceSource.ReferralText, "Clear question."),
+                new(CompletenessCriterion.SymptomHistory, CriterionStatus.Satisfied, EvidenceSource.ReferralText, "Clear history."),
+                new(CompletenessCriterion.CurrentMedications, CriterionStatus.Satisfied, EvidenceSource.Fhir, "Active meds in FHIR."),
+                new(CompletenessCriterion.RelevantDiagnostics, CriterionStatus.Missing, EvidenceSource.None, "Missing diagnostics.")
+            ]);
+
+        var llmResult = new LlmEvaluationResult(
+            Criteria: new Dictionary<CompletenessCriterion, CriterionResult>(),
+            IsDegraded: false,
+            DegradedReason: null,
+            ProviderName: "openai-compatible",
+            ModelName: "ai/qwen2.5:7B-Q4_K_M",
+            LatencyMs: 42.5,
+            InputTokenCount: 123,
+            OutputTokenCount: 45);
+
+        using (var activity = telemetry.StartCheckActivity())
         {
-            ShouldListenTo = source => source.Name == "ReferralCheck.Api",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => activities.Add(activity)
-        };
-        ActivitySource.AddActivityListener(activityListener);
+            telemetry.RecordCheck(
+                activity,
+                response,
+                fhirDegraded: false,
+                llmInvoked: true,
+                llmResult,
+                totalLatencyMs: 65.2);
+        }
 
-        using var meterListener = new MeterListener
-        {
-            InstrumentPublished = (instrument, listener) =>
-            {
-                if (instrument.Meter.Name == "ReferralCheck.Api")
-                {
-                    listener.EnableMeasurementEvents(instrument);
-                }
-            }
-        };
-        meterListener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) =>
-            measurements.Add(new CapturedMeasurement(instrument.Name, measurement, ToTagDictionary(tags))));
-        meterListener.SetMeasurementEventCallback<double>((instrument, measurement, tags, _) =>
-            measurements.Add(new CapturedMeasurement(instrument.Name, measurement, ToTagDictionary(tags))));
-        meterListener.Start();
-
-        await using var factory = new TelemetryTestFactory(
-            logCapture,
-            fhirHandler: (req, _) =>
-            {
-                if (req.RequestUri?.AbsolutePath == "/fhir/MedicationStatement")
-                {
-                    var meds = new
-                    {
-                        resourceType = "Bundle",
-                        type = "searchset",
-                        entry = new[]
-                        {
-                            new
-                            {
-                                resource = new
-                                {
-                                    resourceType = "MedicationStatement",
-                                    id = "med-1",
-                                    status = "active"
-                                }
-                            }
-                        }
-                    };
-                    return Task.FromResult(ReferralCheckTestFactory.JsonResponse(meds));
-                }
-
-                return Task.FromResult(ReferralCheckTestFactory.EmptyBundleResponse(req));
-            },
-            chatHandler: (_, _, _) =>
-            {
-                var payload = JsonSerializer.Serialize(new
-                {
-                    criteria = new[]
-                    {
-                        new { criterion = "ClinicalQuestion", satisfied = true, reason = "Clear question." },
-                        new { criterion = "SymptomHistory", satisfied = true, reason = "Clear history." },
-                        new { criterion = "RelevantDiagnostics", satisfied = false, reason = "Missing diagnostics." }
-                    }
-                });
-
-                var response = new ChatResponse(new ChatMessage(ChatRole.Assistant, payload))
-                {
-                    ModelId = "ai/qwen2.5:7B-Q4_K_M",
-                    Usage = new UsageDetails
-                    {
-                        InputTokenCount = 123,
-                        OutputTokenCount = 45
-                    }
-                };
-                return Task.FromResult(response);
-            });
-
-        using var client = factory.CreateClient();
-        var ct = TestContext.Current.CancellationToken;
-        var httpResponse = await client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
-            {
-                patientId = "pat-active-meds-only",
-                referralText = "67yo exertional chest pain 3m. Question: CAD workup?",
-                correlationId = "corr-telemetry-001"
-            },
-            ct);
-
-        Assert.Equal(HttpStatusCode.OK, httpResponse.StatusCode);
-
-        // Verify OTel Span attributes
         var checkActivity = Assert.Single(
             activities,
             a => a.OperationName == "CompletenessCheck"
                 && a.GetTagItem("correlation.id")?.ToString() == "corr-telemetry-001");
-        Assert.Equal("corr-telemetry-001", checkActivity.GetTagItem("correlation.id"));
-        Assert.False(string.IsNullOrWhiteSpace(checkActivity.GetTagItem("llm.provider")?.ToString()));
+        Assert.Equal("openai-compatible", checkActivity.GetTagItem("llm.provider"));
         Assert.Equal("ai/qwen2.5:7B-Q4_K_M", checkActivity.GetTagItem("llm.model"));
-        Assert.True(Convert.ToDouble(checkActivity.GetTagItem("referral_check.total_latency_ms")) >= 0);
-        Assert.True(Convert.ToDouble(checkActivity.GetTagItem("referral_check.llm_latency_ms")) >= 0);
+        Assert.Equal(65.2, Convert.ToDouble(checkActivity.GetTagItem("referral_check.total_latency_ms")));
+        Assert.Equal(42.5, Convert.ToDouble(checkActivity.GetTagItem("referral_check.llm_latency_ms")));
         Assert.Equal(123L, Convert.ToInt64(checkActivity.GetTagItem("gen_ai.usage.input_tokens")));
         Assert.Equal(45L, Convert.ToInt64(checkActivity.GetTagItem("gen_ai.usage.output_tokens")));
         Assert.Equal("Incomplete", checkActivity.GetTagItem("referral_check.status"));
@@ -144,10 +97,9 @@ public sealed class ReferralCheckTelemetryTests
         Assert.Equal("Missing", checkActivity.GetTagItem("referral_check.criterion.relevant_diagnostics.status"));
         Assert.Equal("None", checkActivity.GetTagItem("referral_check.criterion.relevant_diagnostics.source"));
 
-        // Verify custom metrics
         Assert.Contains(measurements, m => m.Name == "referral_check.requests" && m.Value == 1 && m.Tags["check_status"]?.ToString() == "Incomplete");
-        Assert.Contains(measurements, m => m.Name == "referral_check.duration" && m.Value >= 0);
-        Assert.Contains(measurements, m => m.Name == "referral_check.llm.duration" && m.Value >= 0);
+        Assert.Contains(measurements, m => m.Name == "referral_check.duration" && m.Value == 65.2);
+        Assert.Contains(measurements, m => m.Name == "referral_check.llm.duration" && m.Value == 42.5);
         Assert.Contains(measurements, m => m.Name == "referral_check.llm.tokens" && m.Value == 123 && m.Tags["token_type"]?.ToString() == "input");
         Assert.Contains(measurements, m => m.Name == "referral_check.llm.tokens" && m.Value == 45 && m.Tags["token_type"]?.ToString() == "output");
         Assert.Contains(measurements, m => m.Name == "referral_check.criteria.outcomes" && m.Tags["criterion"]?.ToString() == "ClinicalQuestion" && m.Tags["criterion_status"]?.ToString() == "Satisfied" && m.Tags["evidence_source"]?.ToString() == "ReferralText");
@@ -155,13 +107,12 @@ public sealed class ReferralCheckTelemetryTests
         Assert.Contains(measurements, m => m.Name == "referral_check.criteria.outcomes" && m.Tags["criterion"]?.ToString() == "CurrentMedications" && m.Tags["criterion_status"]?.ToString() == "Satisfied" && m.Tags["evidence_source"]?.ToString() == "Fhir");
         Assert.Contains(measurements, m => m.Name == "referral_check.criteria.outcomes" && m.Tags["criterion"]?.ToString() == "RelevantDiagnostics" && m.Tags["criterion_status"]?.ToString() == "Missing" && m.Tags["evidence_source"]?.ToString() == "None");
 
-        // Verify structured audit log
         var auditLog = Assert.Single(logCapture.Entries, e => e.State.ContainsKey("CorrelationId"));
         Assert.Equal("corr-telemetry-001", auditLog.State["CorrelationId"]?.ToString());
-        Assert.False(string.IsNullOrWhiteSpace(auditLog.State["LlmProvider"]?.ToString()));
+        Assert.Equal("openai-compatible", auditLog.State["LlmProvider"]?.ToString());
         Assert.Equal("ai/qwen2.5:7B-Q4_K_M", auditLog.State["LlmModel"]?.ToString());
-        Assert.True(Convert.ToDouble(auditLog.State["TotalLatencyMs"]) >= 0);
-        Assert.True(Convert.ToDouble(auditLog.State["LlmLatencyMs"]) >= 0);
+        Assert.Equal(65.2, Convert.ToDouble(auditLog.State["TotalLatencyMs"]));
+        Assert.Equal(42.5, Convert.ToDouble(auditLog.State["LlmLatencyMs"]));
         Assert.Equal(123L, Convert.ToInt64(auditLog.State["InputTokenCount"]));
         Assert.Equal(45L, Convert.ToInt64(auditLog.State["OutputTokenCount"]));
         Assert.Equal("Incomplete", auditLog.State["CheckStatus"]?.ToString());
@@ -177,67 +128,104 @@ public sealed class ReferralCheckTelemetryTests
     }
 
     [Fact]
-    public async Task PostCheckReferral_DegradedCheck_EmitsDegradedReasonAndDegradedMetric()
+    public void RecordCheck_DegradedCheck_EmitsDegradedReasonAndDegradedMetric()
     {
         var logCapture = new InMemoryLoggerProvider();
         var activities = new ConcurrentBag<Activity>();
         var measurements = new ConcurrentBag<CapturedMeasurement>();
 
-        using var activityListener = new ActivityListener
+        using var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
+        var meterFactory = services.GetRequiredService<IMeterFactory>();
+
+        using var activityListener = CreateActivityListener(activities);
+        using var meterListener = CreateMeterListener(measurements, meterFactory);
+        using var loggerFactory = LoggerFactory.Create(b => b.AddProvider(logCapture));
+        using var telemetry = new ReferralCheckTelemetry(
+            loggerFactory.CreateLogger<ReferralCheckTelemetry>(),
+            meterFactory);
+
+        var response = new CheckReferralResponse(
+            CorrelationId: "corr-telemetry-degraded",
+            Status: CheckStatus.Degraded,
+            DegradedReason: "AI completeness service was unavailable.",
+            MissingCount: 0,
+            Criteria:
+            [
+                new(CompletenessCriterion.ClinicalQuestion, CriterionStatus.NotEvaluated, EvidenceSource.None, "Unavailable."),
+                new(CompletenessCriterion.SymptomHistory, CriterionStatus.NotEvaluated, EvidenceSource.None, "Unavailable."),
+                new(CompletenessCriterion.CurrentMedications, CriterionStatus.NotEvaluated, EvidenceSource.None, "Unavailable."),
+                new(CompletenessCriterion.RelevantDiagnostics, CriterionStatus.NotEvaluated, EvidenceSource.None, "Unavailable.")
+            ]);
+
+        var llmResult = new LlmEvaluationResult(
+            Criteria: new Dictionary<CompletenessCriterion, CriterionResult>(),
+            IsDegraded: true,
+            DegradedReason: "AI completeness service was unavailable.",
+            ProviderName: "openai-compatible",
+            ModelName: "ai/qwen2.5:7B-Q4_K_M",
+            LatencyMs: 12.0,
+            InputTokenCount: 0,
+            OutputTokenCount: 0);
+
+        using (var activity = telemetry.StartCheckActivity())
         {
-            ShouldListenTo = source => source.Name == "ReferralCheck.Api",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => activities.Add(activity)
-        };
-        ActivitySource.AddActivityListener(activityListener);
-
-        using var meterListener = new MeterListener
-        {
-            InstrumentPublished = (instrument, listener) =>
-            {
-                if (instrument.Meter.Name == "ReferralCheck.Api")
-                {
-                    listener.EnableMeasurementEvents(instrument);
-                }
-            }
-        };
-        meterListener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) =>
-            measurements.Add(new CapturedMeasurement(instrument.Name, measurement, ToTagDictionary(tags))));
-        meterListener.SetMeasurementEventCallback<double>((instrument, measurement, tags, _) =>
-            measurements.Add(new CapturedMeasurement(instrument.Name, measurement, ToTagDictionary(tags))));
-        meterListener.Start();
-
-        await using var factory = new TelemetryTestFactory(
-            logCapture,
-            fhirHandler: (req, _) => Task.FromResult(ReferralCheckTestFactory.EmptyBundleResponse(req)),
-            chatHandler: (_, _, _) => Task.FromException<ChatResponse>(new HttpRequestException("Unavailable")));
-
-        using var client = factory.CreateClient();
-        var ct = TestContext.Current.CancellationToken;
-        var httpResponse = await client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
-            {
-                patientId = "pat-empty",
-                referralText = "67yo exertional chest pain 3m. Please assess.",
-                correlationId = "corr-telemetry-degraded"
-            },
-            ct);
-
-        Assert.Equal(HttpStatusCode.OK, httpResponse.StatusCode);
+            telemetry.RecordCheck(
+                activity,
+                response,
+                fhirDegraded: false,
+                llmInvoked: true,
+                llmResult,
+                totalLatencyMs: 15.0);
+        }
 
         var checkActivity = Assert.Single(
             activities,
             a => a.OperationName == "CompletenessCheck"
                 && a.GetTagItem("correlation.id")?.ToString() == "corr-telemetry-degraded");
         Assert.Equal("Degraded", checkActivity.GetTagItem("referral_check.status"));
-        Assert.False(string.IsNullOrWhiteSpace(checkActivity.GetTagItem("referral_check.degraded_reason")?.ToString()));
+        Assert.Equal("AI completeness service was unavailable.", checkActivity.GetTagItem("referral_check.degraded_reason"));
 
         Assert.Contains(measurements, m => m.Name == "referral_check.degraded" && m.Value == 1);
 
         var auditLog = Assert.Single(logCapture.Entries, e => e.State.ContainsKey("CorrelationId"));
         Assert.Equal("Degraded", auditLog.State["CheckStatus"]?.ToString());
-        Assert.False(string.IsNullOrWhiteSpace(auditLog.State["DegradedReason"]?.ToString()));
+        Assert.Equal("AI completeness service was unavailable.", auditLog.State["DegradedReason"]?.ToString());
+    }
+
+    [Fact]
+    public void StructuredLogging_CheckReferralRequest_RedactsPdlClassifiedProperties()
+    {
+        const string sentinelPatientId = "PAT-REDACT-987654";
+        const string sentinelReferralText = "CONFIDENTIAL_REFERRAL_PROSE_42";
+        const string correlationId = "corr-redaction-test-001";
+
+        var logCapture = new InMemoryLoggerProvider();
+        var builder = Host.CreateApplicationBuilder();
+        builder.AddServiceDefaults();
+        builder.Logging.AddProvider(logCapture);
+
+        using var host = builder.Build();
+        var logger = host.Services.GetRequiredService<ILogger<ReferralCheckTelemetryTests>>();
+
+        var request = new CheckReferralRequest(sentinelPatientId, sentinelReferralText, correlationId);
+        PdlProbeLog.LogIncomingRequest(logger, request);
+
+        var entry = Assert.Single(
+            logCapture.Entries,
+            e => e.Category == typeof(ReferralCheckTelemetryTests).FullName);
+
+        Assert.Equal(correlationId, entry.State["request.CorrelationId"]?.ToString());
+        Assert.Equal(string.Empty, entry.State["request.PatientId"]?.ToString());
+        Assert.Equal(string.Empty, entry.State["request.ReferralText"]?.ToString());
+        Assert.DoesNotContain(sentinelPatientId, entry.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(sentinelReferralText, entry.Message, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var pair in entry.State)
+        {
+            var value = pair.Value?.ToString() ?? string.Empty;
+            Assert.DoesNotContain(sentinelPatientId, value, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(sentinelReferralText, value, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]
@@ -301,10 +289,12 @@ public sealed class ReferralCheckTelemetryTests
             measurements.Add(new CapturedMeasurement(instrument.Name, measurement, ToTagDictionary(tags))));
         meterListener.Start();
 
-        await using var factory = new RealFhirHttpTestFactory(
-            logCapture,
-            fhirBaseUrl,
-            chatHandler: (_, _, _) =>
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(),
+                Arg.Any<ChatOptions?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(_ =>
             {
                 if (scenario == 3 || scenario == 4)
                 {
@@ -330,6 +320,8 @@ public sealed class ReferralCheckTelemetryTests
                     Usage = new UsageDetails { InputTokenCount = 80, OutputTokenCount = 30 }
                 });
             });
+
+        await using var factory = new RealFhirHttpTestFactory(logCapture, fhirBaseUrl, chatClient);
 
         using var client = factory.CreateClient();
         var ct = TestContext.Current.CancellationToken;
@@ -439,41 +431,39 @@ public sealed class ReferralCheckTelemetryTests
         }
     }
 
-    [Fact]
-    public async Task StructuredLogging_CheckReferralRequest_RedactsPdlClassifiedProperties()
+    private static ActivityListener CreateActivityListener(ConcurrentBag<Activity> activities)
     {
-        const string sentinelPatientId = "PAT-REDACT-987654";
-        const string sentinelReferralText = "CONFIDENTIAL_REFERRAL_PROSE_42";
-        const string correlationId = "corr-redaction-test-001";
-
-        var logCapture = new InMemoryLoggerProvider();
-        await using var factory = new TelemetryTestFactory(
-            logCapture,
-            fhirHandler: (req, _) => Task.FromResult(ReferralCheckTestFactory.EmptyBundleResponse(req)),
-            chatHandler: (_, _, _) => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, """{"criteria":[]}"""))));
-
-        using var scope = factory.Services.CreateScope();
-        var logger = scope.ServiceProvider.GetRequiredService<ILogger<ReferralCheckTelemetryTests>>();
-
-        var request = new CheckReferralRequest(sentinelPatientId, sentinelReferralText, correlationId);
-        PdlProbeLog.LogIncomingRequest(logger, request);
-
-        var entry = Assert.Single(
-            logCapture.Entries,
-            e => e.Category == typeof(ReferralCheckTelemetryTests).FullName);
-
-        Assert.Equal(correlationId, entry.State["request.CorrelationId"]?.ToString());
-        Assert.Equal(string.Empty, entry.State["request.PatientId"]?.ToString());
-        Assert.Equal(string.Empty, entry.State["request.ReferralText"]?.ToString());
-        Assert.DoesNotContain(sentinelPatientId, entry.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(sentinelReferralText, entry.Message, StringComparison.OrdinalIgnoreCase);
-
-        foreach (var pair in entry.State)
+        var listener = new ActivityListener
         {
-            var value = pair.Value?.ToString() ?? string.Empty;
-            Assert.DoesNotContain(sentinelPatientId, value, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain(sentinelReferralText, value, StringComparison.OrdinalIgnoreCase);
-        }
+            ShouldListenTo = source => source.Name == ReferralCheckTelemetry.SourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => activities.Add(activity)
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
+    }
+
+    private static MeterListener CreateMeterListener(
+        ConcurrentBag<CapturedMeasurement> measurements,
+        IMeterFactory meterFactory)
+    {
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, l) =>
+            {
+                if (instrument.Meter.Name == ReferralCheckTelemetry.SourceName
+                    && ReferenceEquals(instrument.Meter.Scope, meterFactory))
+                {
+                    l.EnableMeasurementEvents(instrument);
+                }
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) =>
+            measurements.Add(new CapturedMeasurement(instrument.Name, measurement, ToTagDictionary(tags))));
+        listener.SetMeasurementEventCallback<double>((instrument, measurement, tags, _) =>
+            measurements.Add(new CapturedMeasurement(instrument.Name, measurement, ToTagDictionary(tags))));
+        listener.Start();
+        return listener;
     }
 
     private static Dictionary<string, object?> ToTagDictionary(ReadOnlySpan<KeyValuePair<string, object?>> tags)
@@ -545,48 +535,10 @@ public sealed class ReferralCheckTelemetryTests
         }
     }
 
-    private sealed class TelemetryTestFactory(
-        ILoggerProvider loggerProvider,
-        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> fhirHandler,
-        Func<IReadOnlyList<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>> chatHandler)
-        : WebApplicationFactory<Program>
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            builder.ConfigureLogging(logging => logging.AddProvider(loggerProvider));
-
-            builder.ConfigureServices(services =>
-            {
-                services.RemoveAll<IChatClient>();
-                services.AddSingleton<IChatClient>(new StubChatClient(chatHandler));
-
-                services.ConfigureAll<HttpClientFactoryOptions>(options =>
-                {
-                    options.HttpMessageHandlerBuilderActions.Add(handlerBuilder =>
-                    {
-                        if (handlerBuilder.Name == "fhir")
-                        {
-                            handlerBuilder.PrimaryHandler = new StubHttpHandler(fhirHandler);
-                        }
-                    });
-                });
-            });
-        }
-
-        private sealed class StubHttpHandler(
-            Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
-        {
-            protected override Task<HttpResponseMessage> SendAsync(
-                HttpRequestMessage request,
-                CancellationToken cancellationToken) =>
-                handler(request, cancellationToken);
-        }
-    }
-
     private sealed class RealFhirHttpTestFactory(
         ILoggerProvider loggerProvider,
         string fhirBaseUrl,
-        Func<IReadOnlyList<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>> chatHandler)
+        IChatClient chatClient)
         : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -602,30 +554,8 @@ public sealed class ReferralCheckTelemetryTests
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<IChatClient>();
-                services.AddSingleton<IChatClient>(new StubChatClient(chatHandler));
+                services.AddSingleton(chatClient);
             });
-        }
-    }
-
-    private sealed class StubChatClient(
-        Func<IReadOnlyList<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>> handler) : IChatClient
-    {
-        public Task<ChatResponse> GetResponseAsync(
-            IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null,
-            CancellationToken cancellationToken = default) =>
-            handler(messages.ToList(), options, cancellationToken);
-
-        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-            IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public object? GetService(Type serviceType, object? serviceKey = null) => null;
-
-        public void Dispose()
-        {
         }
     }
 }

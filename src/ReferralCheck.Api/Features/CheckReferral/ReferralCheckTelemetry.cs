@@ -8,13 +8,15 @@ namespace ReferralCheck.Api.Features.CheckReferral;
 /// <summary>
 /// Emits PDL-compliant OpenTelemetry spans, metrics, and structured audit logs for referral completeness checks.
 /// </summary>
-public sealed class ReferralCheckTelemetry(ILogger<ReferralCheckTelemetry> logger) : IDisposable
+public sealed class ReferralCheckTelemetry(
+    ILogger<ReferralCheckTelemetry> logger,
+    IMeterFactory meterFactory) : IDisposable
 {
     public const string SourceName = "ReferralCheck.Api";
     private static readonly EventId AuditEventId = new(1001, nameof(LogAudit));
 
     private readonly ActivitySource _activitySource = new(SourceName);
-    private readonly Instruments _instruments = Instruments.Create();
+    private readonly Instruments _instruments = Instruments.Create(meterFactory);
 
     public Activity? StartCheckActivity() =>
         _activitySource.StartActivity("CompletenessCheck", ActivityKind.Internal);
@@ -169,9 +171,9 @@ public sealed class ReferralCheckTelemetry(ILogger<ReferralCheckTelemetry> logge
         Counter<long> Tokens,
         Counter<long> CriteriaOutcomes)
     {
-        public static Instruments Create()
+        public static Instruments Create(IMeterFactory meterFactory)
         {
-            var meter = new Meter(SourceName);
+            var meter = meterFactory.Create(SourceName);
             return new Instruments(
                 meter,
                 meter.CreateCounter<long>(

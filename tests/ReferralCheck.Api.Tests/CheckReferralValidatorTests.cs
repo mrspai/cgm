@@ -1,39 +1,42 @@
-using System.Net;
-using System.Net.Http.Json;
-using System.Text.Json;
-using Microsoft.AspNetCore.Mvc.Testing;
+using ReferralCheck.Api.Features.CheckReferral;
 using Xunit;
 
 namespace ReferralCheck.Api.Tests;
 
-public sealed class CheckReferralValidatorTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public sealed class CheckReferralValidatorTests
 {
-    private readonly HttpClient _client = factory.CreateClient();
+    private readonly CheckReferralValidator _validator = new();
+
+    [Fact]
+    public async Task ValidateAsync_ValidRequest_Succeeds()
+    {
+        var request = new CheckReferralRequest(
+            "pat-empty",
+            "67-year-old man with chest pain on exertion for 3 months.",
+            "corr-1");
+
+        var result = await _validator.ValidateAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsValid);
+    }
 
     [Theory]
-    [InlineData("", "67-year-old man with chest pain on exertion for 3 months.")]
-    [InlineData("   ", "67-year-old man with chest pain on exertion for 3 months.")]
-    [InlineData(null, "67-year-old man with chest pain on exertion for 3 months.")]
-    [InlineData("pat-empty", "")]
-    [InlineData("pat-empty", "   ")]
-    [InlineData("pat-empty", null)]
-    public async Task PostCheckReferral_MissingOrEmptyRequiredFields_ReturnsBadRequestProblemDetails(
+    [InlineData("", "67-year-old man with chest pain on exertion for 3 months.", nameof(CheckReferralRequest.PatientId))]
+    [InlineData("   ", "67-year-old man with chest pain on exertion for 3 months.", nameof(CheckReferralRequest.PatientId))]
+    [InlineData(null, "67-year-old man with chest pain on exertion for 3 months.", nameof(CheckReferralRequest.PatientId))]
+    [InlineData("pat-empty", "", nameof(CheckReferralRequest.ReferralText))]
+    [InlineData("pat-empty", "   ", nameof(CheckReferralRequest.ReferralText))]
+    [InlineData("pat-empty", null, nameof(CheckReferralRequest.ReferralText))]
+    public async Task ValidateAsync_MissingOrWhitespaceRequiredField_FailsOnExpectedProperty(
         string? patientId,
-        string? referralText)
+        string? referralText,
+        string expectedProperty)
     {
-        var ct = TestContext.Current.CancellationToken;
-        var response = await _client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new { patientId, referralText },
-            ct);
+        var request = new CheckReferralRequest(patientId, referralText, null);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var result = await _validator.ValidateAsync(request, TestContext.Current.CancellationToken);
 
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var root = doc.RootElement;
-        Assert.Equal(400, root.GetProperty("status").GetInt32());
-        Assert.True(root.TryGetProperty("errors", out _));
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, e => e.PropertyName == expectedProperty);
     }
 }

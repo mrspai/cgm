@@ -32,7 +32,7 @@ builder.Services.AddOptions<LlmOptions>()
         }
     });
 
-var fhirHttpBuilder = builder.Services.AddHttpClient<FhirClient>("fhir", client =>
+var fhirHttpBuilder = builder.Services.AddHttpClient<IFhirClient, FhirClient>("fhir", client =>
 {
     client.BaseAddress = new Uri("https+http://mockfhirapi");
 });

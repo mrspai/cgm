@@ -1,25 +1,42 @@
-using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Options;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using Polly.Timeout;
+using ReferralCheck.Api.Features.CheckReferral;
 using Xunit;
 
 namespace ReferralCheck.Api.Tests;
 
-public sealed class LlmCompletenessEvaluatorTests : IDisposable
+public sealed class LlmCompletenessEvaluatorTests
 {
-    private readonly ReferralCheckTestFactory _factory = new();
-    private readonly HttpClient _client;
+    private static readonly CompletenessCriterion[] AllCriteria =
+    [
+        CompletenessCriterion.ClinicalQuestion,
+        CompletenessCriterion.SymptomHistory,
+        CompletenessCriterion.CurrentMedications,
+        CompletenessCriterion.RelevantDiagnostics
+    ];
 
-    public LlmCompletenessEvaluatorTests()
+    [Fact]
+    public async Task EvaluateAsync_NoCriteriaToEvaluate_ShortCircuitsWithoutCallingChatClient()
     {
-        _client = _factory.CreateClient();
-    }
+        var chatClient = Substitute.For<IChatClient>();
 
-    public void Dispose()
-    {
-        _client.Dispose();
-        _factory.Dispose();
+        var evaluator = CreateEvaluator(chatClient);
+        var result = await evaluator.EvaluateAsync("Any referral text", [], TestContext.Current.CancellationToken);
+
+        await chatClient.DidNotReceive().GetResponseAsync(
+            Arg.Any<IEnumerable<ChatMessage>>(),
+            Arg.Any<ChatOptions?>(),
+            Arg.Any<CancellationToken>());
+
+        Assert.False(result.IsDegraded);
+        Assert.Null(result.DegradedReason);
+        Assert.Empty(result.Criteria);
+        Assert.Equal(0, result.InputTokenCount);
+        Assert.Equal(0, result.OutputTokenCount);
     }
 
     [Theory]
@@ -29,76 +46,79 @@ public sealed class LlmCompletenessEvaluatorTests : IDisposable
     [InlineData("""{"criteria":[{"criterion":"ClinicalQuestion","satisfied":true,"reason":"Q1"},{"criterion":"ClinicalQuestion","satisfied":false,"reason":"Q2"},{"criterion":"SymptomHistory","satisfied":true,"reason":"S"},{"criterion":"CurrentMedications","satisfied":true,"reason":"M"},{"criterion":"RelevantDiagnostics","satisfied":true,"reason":"D"}]}""")]
     [InlineData("""{"criteria":[null,{"criterion":"ClinicalQuestion","satisfied":true,"reason":"Q"},{"criterion":"SymptomHistory","satisfied":true,"reason":"S"},{"criterion":"CurrentMedications","satisfied":true,"reason":"M"},{"criterion":"RelevantDiagnostics","satisfied":true,"reason":"D"}]}""")]
     [InlineData("""{"criteria":[{"criterion":99,"satisfied":true,"reason":"Invalid enum"},{"criterion":"ClinicalQuestion","satisfied":true,"reason":"Q"},{"criterion":"SymptomHistory","satisfied":true,"reason":"S"},{"criterion":"CurrentMedications","satisfied":true,"reason":"M"},{"criterion":"RelevantDiagnostics","satisfied":true,"reason":"D"}]}""")]
-    public async Task PostCheckReferral_LlmReturnsEmptyPartialDuplicateOrInvalidCriteria_ReturnsDegradedWithNotEvaluated(
+    public async Task EvaluateAsync_EmptyPartialDuplicateOrInvalidCriteria_ReturnsDegradedWithNotEvaluated(
         string rawAssistantJson)
     {
-        _factory.ChatHandler = (_, _, _) =>
-            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, rawAssistantJson)));
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(),
+                Arg.Any<ChatOptions?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse(new ChatMessage(ChatRole.Assistant, rawAssistantJson)));
 
-        var ct = TestContext.Current.CancellationToken;
-        var response = await _client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
+        var evaluator = CreateEvaluator(chatClient);
+        var result = await evaluator.EvaluateAsync(
+            "67yo man with 3 months exertional chest pain. Question: evaluate CAD?",
+            AllCriteria,
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsDegraded);
+        Assert.Contains("json", result.DegradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(4, result.Criteria.Count);
+        Assert.All(
+            AllCriteria,
+            criterion =>
             {
-                patientId = "pat-empty",
-                referralText = "67yo man with 3 months exertional chest pain. Question: evaluate CAD?",
-                correlationId = "corr-llm-incomplete-criteria"
-            },
-            ct);
+                var item = result.Criteria[criterion];
+                Assert.Equal(CriterionStatus.NotEvaluated, item.Status);
+                Assert.Equal(EvidenceSource.None, item.Source);
+                Assert.False(string.IsNullOrWhiteSpace(item.Reason));
+            });
+    }
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    [Theory]
+    [InlineData("{not-json")]
+    [InlineData("Sure, the referral looks incomplete.")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"criteria":null}""")]
+    public async Task EvaluateAsync_MalformedOrNullCriteriaJson_ReturnsDegradedWithJsonParseReason(
+        string rawAssistantJson)
+    {
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(),
+                Arg.Any<ChatOptions?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse(new ChatMessage(ChatRole.Assistant, rawAssistantJson)));
 
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var root = doc.RootElement;
+        var evaluator = CreateEvaluator(chatClient);
+        var result = await evaluator.EvaluateAsync(
+            "67yo man with 3 months exertional chest pain. Question: evaluate CAD?",
+            AllCriteria,
+            TestContext.Current.CancellationToken);
 
-        Assert.Equal("Degraded", root.GetProperty("status").GetString());
-        var degradedReason = root.GetProperty("degradedReason").GetString();
-        Assert.False(string.IsNullOrWhiteSpace(degradedReason));
-        Assert.Contains("json", degradedReason, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(0, root.GetProperty("missingCount").GetInt32());
-
-        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
-        Assert.Equal(4, criteria.Count);
-        foreach (var item in criteria)
-        {
-            Assert.Equal("NotEvaluated", item.GetProperty("status").GetString());
-            Assert.Equal("None", item.GetProperty("source").GetString());
-            Assert.False(string.IsNullOrWhiteSpace(item.GetProperty("reason").GetString()));
-        }
+        Assert.True(result.IsDegraded);
+        Assert.Contains("json", result.DegradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.All(
+            result.Criteria.Values,
+            item =>
+            {
+                Assert.Equal(CriterionStatus.NotEvaluated, item.Status);
+                Assert.Equal(EvidenceSource.None, item.Source);
+            });
     }
 
     [Fact]
-    public async Task PostCheckReferral_LlmOmitsDeferredCriterionWhileFhirSatisfiedMeds_PreservesFhirAndMarksRemainingNotEvaluated()
+    public async Task EvaluateAsync_SubsetMissingOneRequestedCriterion_MarksOnlyRequestedCriteriaNotEvaluated()
     {
-        _factory.FhirHandler = (req, _) =>
-        {
-            if (req.RequestUri?.AbsolutePath == "/fhir/MedicationStatement")
-            {
-                var meds = new
-                {
-                    resourceType = "Bundle",
-                    type = "searchset",
-                    entry = new[]
-                    {
-                        new
-                        {
-                            resource = new
-                            {
-                                resourceType = "MedicationStatement",
-                                id = "med-1",
-                                status = "active",
-                                medicationCodeableConcept = new { text = "Atorvastatin 40 mg daily" }
-                            }
-                        }
-                    }
-                };
-                return Task.FromResult(ReferralCheckTestFactory.JsonResponse(meds));
-            }
+        CompletenessCriterion[] requested =
+        [
+            CompletenessCriterion.ClinicalQuestion,
+            CompletenessCriterion.SymptomHistory,
+            CompletenessCriterion.RelevantDiagnostics
+        ];
 
-            return Task.FromResult(ReferralCheckTestFactory.EmptyBundleResponse(req));
-        };
-
-        // Omits RelevantDiagnostics even though it was deferred to the LLM.
         var partialJson = JsonSerializer.Serialize(new
         {
             criteria = new[]
@@ -108,81 +128,32 @@ public sealed class LlmCompletenessEvaluatorTests : IDisposable
             }
         });
 
-        _factory.ChatHandler = (_, _, _) =>
-            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, partialJson)));
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(),
+                Arg.Any<ChatOptions?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse(new ChatMessage(ChatRole.Assistant, partialJson)));
 
-        var ct = TestContext.Current.CancellationToken;
-        var response = await _client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
-            {
-                patientId = "pat-active-meds-only",
-                referralText = "67yo man with 3 months exertional chest pain. Question: evaluate CAD?",
-                correlationId = "corr-llm-partial-with-fhir"
-            },
-            ct);
+        var evaluator = CreateEvaluator(chatClient);
+        var result = await evaluator.EvaluateAsync(
+            "67yo man with 3 months exertional chest pain. Question: evaluate CAD?",
+            requested,
+            TestContext.Current.CancellationToken);
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var root = doc.RootElement;
-
-        Assert.Equal("Degraded", root.GetProperty("status").GetString());
-        Assert.Equal(0, root.GetProperty("missingCount").GetInt32());
-
-        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
-        Assert.Equal("NotEvaluated", criteria[0].GetProperty("status").GetString());
-        Assert.Equal("None", criteria[0].GetProperty("source").GetString());
-        Assert.Equal("NotEvaluated", criteria[1].GetProperty("status").GetString());
-        Assert.Equal("None", criteria[1].GetProperty("source").GetString());
-        Assert.Equal("Satisfied", criteria[2].GetProperty("status").GetString());
-        Assert.Equal("Fhir", criteria[2].GetProperty("source").GetString());
-        Assert.Equal("NotEvaluated", criteria[3].GetProperty("status").GetString());
-        Assert.Equal("None", criteria[3].GetProperty("source").GetString());
-    }
-
-    [Theory]
-    [InlineData("{not-json")]
-    [InlineData("null")]
-    [InlineData("{}")]
-    [InlineData("""{"criteria":null}""")]
-    public async Task PostCheckReferral_LlmReturnsMalformedOrNullCriteriaJson_ReturnsDegradedWithJsonParseReason(
-        string rawAssistantJson)
-    {
-        _factory.ChatHandler = (_, _, _) =>
-            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, rawAssistantJson)));
-
-        var ct = TestContext.Current.CancellationToken;
-        var response = await _client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
-            {
-                patientId = "pat-empty",
-                referralText = "67yo man with 3 months exertional chest pain. Question: evaluate CAD?",
-                correlationId = "corr-llm-malformed"
-            },
-            ct);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var root = doc.RootElement;
-
-        Assert.Equal("Degraded", root.GetProperty("status").GetString());
-        Assert.Contains("json", root.GetProperty("degradedReason").GetString(), StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(0, root.GetProperty("missingCount").GetInt32());
+        Assert.True(result.IsDegraded);
+        Assert.Equal(3, result.Criteria.Count);
+        Assert.False(result.Criteria.ContainsKey(CompletenessCriterion.CurrentMedications));
         Assert.All(
-            root.GetProperty("criteria").EnumerateArray(),
-            item =>
-            {
-                Assert.Equal("NotEvaluated", item.GetProperty("status").GetString());
-                Assert.Equal("None", item.GetProperty("source").GetString());
-            });
+            requested,
+            criterion => Assert.Equal(CriterionStatus.NotEvaluated, result.Criteria[criterion].Status));
     }
 
     [Fact]
-    public async Task PostCheckReferral_LlmReturnsOutOfOrderCriteriaAndBlankReasons_MapsOrderedOutcomesAndFallbackReasons()
+    public async Task EvaluateAsync_OutOfOrderCriteriaAndBlankReasons_MapsOutcomesUsesJsonSchemaAndCapturesUsage()
     {
+        ChatOptions? capturedOptions = null;
+
         var payload = JsonSerializer.Serialize(new
         {
             criteria = new[]
@@ -194,47 +165,123 @@ public sealed class LlmCompletenessEvaluatorTests : IDisposable
             }
         });
 
-        _factory.ChatHandler = (_, _, _) =>
-            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, payload)));
-
-        var ct = TestContext.Current.CancellationToken;
-        var response = await _client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetService(typeof(ChatClientMetadata), null)
+            .Returns(new ChatClientMetadata("openai"));
+        chatClient.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(),
+                Arg.Any<ChatOptions?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(callInfo =>
             {
-                patientId = "pat-empty",
-                referralText = "67yo man. No regular meds. Requesting CAD workup.",
-                correlationId = "corr-llm-mapping"
-            },
-            ct);
+                capturedOptions = callInfo.Arg<ChatOptions?>();
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, payload))
+                {
+                    ModelId = "acme-cardiology-v1",
+                    Usage = new UsageDetails { InputTokenCount = 123, OutputTokenCount = 45 }
+                };
+            });
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var evaluator = CreateEvaluator(chatClient);
+        var result = await evaluator.EvaluateAsync(
+            "67yo man. No regular meds. Requesting CAD workup.",
+            AllCriteria,
+            TestContext.Current.CancellationToken);
 
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var root = doc.RootElement;
+        Assert.IsType<ChatResponseFormatJson>(capturedOptions?.ResponseFormat);
+        Assert.Equal(0f, capturedOptions?.Temperature);
 
-        Assert.Equal("Incomplete", root.GetProperty("status").GetString());
-        Assert.Equal(2, root.GetProperty("missingCount").GetInt32());
+        Assert.False(result.IsDegraded);
+        Assert.Null(result.DegradedReason);
+        Assert.Equal("openai", result.ProviderName);
+        Assert.Equal("acme-cardiology-v1", result.ModelName);
+        Assert.Equal(123, result.InputTokenCount);
+        Assert.Equal(45, result.OutputTokenCount);
 
-        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
-        Assert.Equal(
-            ["ClinicalQuestion", "SymptomHistory", "CurrentMedications", "RelevantDiagnostics"],
-            criteria.Select(c => c.GetProperty("criterion").GetString()!).ToArray());
+        var question = result.Criteria[CompletenessCriterion.ClinicalQuestion];
+        Assert.Equal(CriterionStatus.Satisfied, question.Status);
+        Assert.Equal(EvidenceSource.ReferralText, question.Source);
+        Assert.Equal("Specific CAD evaluation requested.", question.Reason);
 
-        Assert.Equal("Satisfied", criteria[0].GetProperty("status").GetString());
-        Assert.Equal("ReferralText", criteria[0].GetProperty("source").GetString());
-        Assert.Equal("Specific CAD evaluation requested.", criteria[0].GetProperty("reason").GetString());
+        var history = result.Criteria[CompletenessCriterion.SymptomHistory];
+        Assert.Equal(CriterionStatus.Missing, history.Status);
+        Assert.Equal(EvidenceSource.None, history.Source);
+        Assert.Equal("Missing symptom duration.", history.Reason);
 
-        Assert.Equal("Missing", criteria[1].GetProperty("status").GetString());
-        Assert.Equal("None", criteria[1].GetProperty("source").GetString());
-        Assert.Equal("Missing symptom duration.", criteria[1].GetProperty("reason").GetString());
+        var meds = result.Criteria[CompletenessCriterion.CurrentMedications];
+        Assert.Equal(CriterionStatus.Satisfied, meds.Status);
+        Assert.Equal(EvidenceSource.ReferralText, meds.Source);
+        Assert.False(string.IsNullOrWhiteSpace(meds.Reason));
 
-        Assert.Equal("Satisfied", criteria[2].GetProperty("status").GetString());
-        Assert.Equal("ReferralText", criteria[2].GetProperty("source").GetString());
-        Assert.False(string.IsNullOrWhiteSpace(criteria[2].GetProperty("reason").GetString()));
-
-        Assert.Equal("Missing", criteria[3].GetProperty("status").GetString());
-        Assert.Equal("None", criteria[3].GetProperty("source").GetString());
-        Assert.False(string.IsNullOrWhiteSpace(criteria[3].GetProperty("reason").GetString()));
+        var diag = result.Criteria[CompletenessCriterion.RelevantDiagnostics];
+        Assert.Equal(CriterionStatus.Missing, diag.Status);
+        Assert.Equal(EvidenceSource.None, diag.Source);
+        Assert.False(string.IsNullOrWhiteSpace(diag.Reason));
     }
+
+    [Fact]
+    public async Task EvaluateAsync_TimeoutException_ReturnsDegradedWithTimedOutReason()
+    {
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(),
+                Arg.Any<ChatOptions?>(),
+                Arg.Any<CancellationToken>())
+            .ThrowsAsync(new TimeoutRejectedException("Timed out"));
+
+        var evaluator = CreateEvaluator(chatClient);
+        var result = await evaluator.EvaluateAsync("Referral text", AllCriteria, TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsDegraded);
+        Assert.Contains("timed out", result.DegradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.All(
+            AllCriteria,
+            criterion => Assert.Equal(CriterionStatus.NotEvaluated, result.Criteria[criterion].Status));
+    }
+
+    [Fact]
+    public async Task EvaluateAsync_HttpRequestException_ReturnsDegradedWithUnavailableReason()
+    {
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(),
+                Arg.Any<ChatOptions?>(),
+                Arg.Any<CancellationToken>())
+            .ThrowsAsync(new HttpRequestException("Connection refused"));
+
+        var evaluator = CreateEvaluator(chatClient);
+        var result = await evaluator.EvaluateAsync("Referral text", AllCriteria, TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsDegraded);
+        Assert.Contains("unavailable", result.DegradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.All(
+            AllCriteria,
+            criterion => Assert.Equal(CriterionStatus.NotEvaluated, result.Criteria[criterion].Status));
+    }
+
+    [Fact]
+    public async Task EvaluateAsync_CallerCancelled_RethrowsOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(),
+                Arg.Any<ChatOptions?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(callInfo =>
+            {
+                callInfo.Arg<CancellationToken>().ThrowIfCancellationRequested();
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, "{}"));
+            });
+
+        var evaluator = CreateEvaluator(chatClient);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => evaluator.EvaluateAsync("Referral text", AllCriteria, cts.Token));
+    }
+
+    private static LlmCompletenessEvaluator CreateEvaluator(IChatClient chatClient) =>
+        new(chatClient, Options.Create(new LlmOptions()));
 }

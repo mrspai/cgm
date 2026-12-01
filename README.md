@@ -86,7 +86,7 @@ dotnet run --project src/ReferralCheck.Eval -- --base-url http://127.0.0.1:5102 
 
 Options resolve in precedence order: CLI flags (`--base-url`, `--output-dir`) > environment variables (`REFERRALCHECK_BASE_URL`, `REFERRALCHECK_OUTPUT_DIR`) > `src/ReferralCheck.Eval/appsettings.json` > built-in defaults (`http://localhost:5102`, `docs/eval-results`).
 
-Latest live run (`2026-11-30`, `ai/qwen2.5:7B-Q4_K_M` via Docker Model Runner): **18/20 exact matches (90.0%)**, `0` degraded responses, `0` JSON parse failures, `p50 = 3313.6 ms`, `p95 = 4077.8 ms`. Full metrics and failure analysis are in [docs/eval-results/eval-report.md](docs/eval-results/eval-report.md).
+Generated reports are written to [docs/eval-results/eval-report.md](docs/eval-results/eval-report.md) and [docs/eval-results/eval-report.json](docs/eval-results/eval-report.json).
 
 ## Repository Layout
 

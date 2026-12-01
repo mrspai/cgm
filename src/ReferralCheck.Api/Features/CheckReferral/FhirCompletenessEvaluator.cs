@@ -14,7 +14,7 @@ public sealed record FhirEvaluationResult(
 /// <summary>
 /// Evaluates Stage 1 deterministic FHIR R4 rules for CurrentMedications and RelevantDiagnostics.
 /// </summary>
-public sealed class FhirCompletenessEvaluator(FhirClient fhirClient, TimeProvider timeProvider)
+public sealed class FhirCompletenessEvaluator(IFhirClient fhirClient, TimeProvider timeProvider)
 {
     private const string LoincSystem = "http://loinc.org";
     private const int ObservationWindowDays = 180;

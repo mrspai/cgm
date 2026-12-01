@@ -58,9 +58,17 @@ public sealed record ObservationCodeDto(IReadOnlyList<CodingDto>? Coding);
 public sealed record CodingDto(string? System, string? Code);
 
 /// <summary>
+/// Abstraction for querying FHIR R4 MedicationStatement and Observation evidence for a patient.
+/// </summary>
+public interface IFhirClient
+{
+    Task<FhirPatientEvidence> GetPatientEvidenceAsync(string patientId, CancellationToken ct);
+}
+
+/// <summary>
 /// Typed HTTP client for querying FHIR R4 MedicationStatement and Observation bundles in parallel.
 /// </summary>
-public sealed class FhirClient(HttpClient httpClient)
+public sealed class FhirClient(HttpClient httpClient) : IFhirClient
 {
     public async Task<FhirPatientEvidence> GetPatientEvidenceAsync(string patientId, CancellationToken ct)
     {

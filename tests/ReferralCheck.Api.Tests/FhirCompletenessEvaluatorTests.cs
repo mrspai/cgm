@@ -1,117 +1,49 @@
-using System.Net;
-using System.Net.Http.Json;
-using System.Text.Json;
-using Microsoft.Extensions.AI;
+using NSubstitute;
+using ReferralCheck.Api.Features.CheckReferral;
 using Xunit;
 
 namespace ReferralCheck.Api.Tests;
 
-public sealed class FhirCompletenessEvaluatorTests : IDisposable
+public sealed class FhirCompletenessEvaluatorTests
 {
-    private readonly ReferralCheckTestFactory _factory = new();
-    private readonly HttpClient _client;
-
-    public FhirCompletenessEvaluatorTests()
-    {
-        _client = _factory.CreateClient();
-    }
-
-    public void Dispose()
-    {
-        _client.Dispose();
-        _factory.Dispose();
-    }
+    private static readonly DateTimeOffset FixedUtcNow = new(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task PostCheckReferral_ActiveFhirMedication_SatisfiesCurrentMedicationsFromFhirAndCannotBeOverriddenByLlm()
+    public async Task EvaluateAsync_ActiveMedication_SatisfiesCurrentMedicationsFromFhir()
     {
-        _factory.FhirHandler = (req, _) =>
-        {
-            if (req.RequestUri?.AbsolutePath == "/fhir/MedicationStatement")
-            {
-                return Task.FromResult(MedicationBundle(("med-1", "Active", "Atorvastatin 40 mg daily")));
-            }
+        var evidence = Evidence(
+            medications: [new MedicationStatementDto("med-1", "Active")]);
 
-            return Task.FromResult(ReferralCheckTestFactory.EmptyBundleResponse(req));
-        };
+        var evaluator = CreateEvaluator(evidence);
+        var result = await evaluator.EvaluateAsync("pat-active-meds-only", TestContext.Current.CancellationToken);
 
-        // Adversarial LLM attempts to mark everything missing, including CurrentMedications.
-        _factory.ChatHandler = (_, _, _) => Task.FromResult(LlmResponse(
-            ("ClinicalQuestion", true, "Question present."),
-            ("SymptomHistory", true, "History present."),
-            ("CurrentMedications", false, "No meds in text."),
-            ("RelevantDiagnostics", false, "No diagnostics in text.")));
+        Assert.False(result.IsDegraded);
+        Assert.Null(result.DegradedReason);
+        Assert.Single(result.SatisfiedCriteria);
 
-        var ct = TestContext.Current.CancellationToken;
-        var response = await _client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
-            {
-                patientId = "pat-active-meds-only",
-                referralText = "67yo chest pain 3m on exertion. Question: CAD workup?",
-                correlationId = "corr-fhir-med-1"
-            },
-            ct);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var root = doc.RootElement;
-        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
-
-        Assert.Equal("Incomplete", root.GetProperty("status").GetString());
-        Assert.Equal(1, root.GetProperty("missingCount").GetInt32());
-
-        var meds = criteria[2];
-        Assert.Equal("CurrentMedications", meds.GetProperty("criterion").GetString());
-        Assert.Equal("Satisfied", meds.GetProperty("status").GetString());
-        Assert.Equal("Fhir", meds.GetProperty("source").GetString());
-
-        var diag = criteria[3];
-        Assert.Equal("RelevantDiagnostics", diag.GetProperty("criterion").GetString());
-        Assert.Equal("Missing", diag.GetProperty("status").GetString());
-        Assert.Equal("None", diag.GetProperty("source").GetString());
+        var meds = result.SatisfiedCriteria[CompletenessCriterion.CurrentMedications];
+        Assert.Equal(CompletenessCriterion.CurrentMedications, meds.Criterion);
+        Assert.Equal(CriterionStatus.Satisfied, meds.Status);
+        Assert.Equal(EvidenceSource.Fhir, meds.Source);
+        Assert.False(result.SatisfiedCriteria.ContainsKey(CompletenessCriterion.RelevantDiagnostics));
     }
 
     [Theory]
     [InlineData("stopped")]
     [InlineData("completed")]
     [InlineData("entered-in-error")]
-    public async Task PostCheckReferral_NonActiveFhirMedication_DefersToLlm(string status)
+    [InlineData("")]
+    [InlineData(null)]
+    public async Task EvaluateAsync_NonActiveMedication_DoesNotSatisfyCurrentMedications(string? status)
     {
-        _factory.FhirHandler = (req, _) =>
-        {
-            if (req.RequestUri?.AbsolutePath == "/fhir/MedicationStatement")
-            {
-                return Task.FromResult(MedicationBundle(("med-1", status, "Aspirin 75 mg daily")));
-            }
+        var evidence = Evidence(
+            medications: [new MedicationStatementDto("med-1", status)]);
 
-            return Task.FromResult(ReferralCheckTestFactory.EmptyBundleResponse(req));
-        };
+        var evaluator = CreateEvaluator(evidence);
+        var result = await evaluator.EvaluateAsync("pat-stopped-meds-only", TestContext.Current.CancellationToken);
 
-        _factory.ChatHandler = (_, _, _) => Task.FromResult(LlmResponse(
-            ("ClinicalQuestion", true, "Question present."),
-            ("SymptomHistory", true, "History present."),
-            ("CurrentMedications", true, "Explicit negation in text."),
-            ("RelevantDiagnostics", true, "ECG NAD in text.")));
-
-        var ct = TestContext.Current.CancellationToken;
-        var response = await _client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
-            {
-                patientId = "pat-stopped-meds-only",
-                referralText = "67yo exertional chest pain 3m. No regular medications. ECG NAD. Question: CAD?",
-                correlationId = "corr-fhir-med-inactive"
-            },
-            ct);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var meds = doc.RootElement.GetProperty("criteria")[2];
-        Assert.Equal("Satisfied", meds.GetProperty("status").GetString());
-        Assert.Equal("ReferralText", meds.GetProperty("source").GetString());
+        Assert.False(result.IsDegraded);
+        Assert.Empty(result.SatisfiedCriteria);
     }
 
     [Theory]
@@ -130,221 +62,159 @@ public sealed class FhirCompletenessEvaluatorTests : IDisposable
     [InlineData("final", "http://snomed.info/sct", "11524-6", -7, false)]
     [InlineData("final", "http://loinc.org", "11524-6", -181, false)]
     [InlineData("final", "http://loinc.org", "11524-6", 1, false)]
-    public async Task PostCheckReferral_ObservationStatusLoincAndWindow_EvaluatesQualifyingRules(
+    public async Task EvaluateAsync_ObservationStatusLoincAndWindow_EvaluatesQualifyingRules(
         string status,
         string system,
         string loincCode,
         int offsetDays,
-        bool expectedFhirSatisfied)
+        bool expectedSatisfied)
     {
-        var effective = _factory.UtcNow.AddDays(offsetDays);
+        var effective = FixedUtcNow.AddDays(offsetDays).ToString("O");
+        var evidence = Evidence(
+            observations: [Observation("obs-1", status, system, loincCode, effective)]);
 
-        _factory.FhirHandler = (req, _) =>
+        var evaluator = CreateEvaluator(evidence);
+        var result = await evaluator.EvaluateAsync("pat-obs-test", TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsDegraded);
+        Assert.Equal(
+            expectedSatisfied,
+            result.SatisfiedCriteria.TryGetValue(CompletenessCriterion.RelevantDiagnostics, out var diag));
+
+        if (expectedSatisfied)
         {
-            if (req.RequestUri?.AbsolutePath == "/fhir/Observation")
-            {
-                return Task.FromResult(ObservationBundle(
-                    ("obs-1", status, system, loincCode, effective.ToString("O"))));
-            }
-
-            return Task.FromResult(ReferralCheckTestFactory.EmptyBundleResponse(req));
-        };
-
-        _factory.ChatHandler = (_, _, _) => Task.FromResult(LlmResponse(
-            ("ClinicalQuestion", true, "Question present."),
-            ("SymptomHistory", true, "History present."),
-            ("CurrentMedications", false, "No meds."),
-            ("RelevantDiagnostics", false, "No diagnostics in text.")));
-
-        var ct = TestContext.Current.CancellationToken;
-        var response = await _client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
-            {
-                patientId = "pat-obs-test",
-                referralText = "67yo exertional chest pain 3m. Question: evaluate CAD.",
-                correlationId = "corr-obs-1"
-            },
-            ct);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var diag = doc.RootElement.GetProperty("criteria")[3];
-
-        Assert.Equal("RelevantDiagnostics", diag.GetProperty("criterion").GetString());
-        Assert.Equal(expectedFhirSatisfied ? "Satisfied" : "Missing", diag.GetProperty("status").GetString());
-        Assert.Equal(expectedFhirSatisfied ? "Fhir" : "None", diag.GetProperty("source").GetString());
+            Assert.NotNull(diag);
+            Assert.Equal(CriterionStatus.Satisfied, diag.Status);
+            Assert.Equal(EvidenceSource.Fhir, diag.Source);
+        }
     }
 
     [Fact]
-    public async Task PostCheckReferral_UnparseableObservationEffectiveDateTime_DefersToLlm()
+    public async Task EvaluateAsync_UnparseableObservationEffectiveDateTime_DoesNotSatisfyDiagnostics()
     {
-        _factory.FhirHandler = (req, _) =>
-        {
-            if (req.RequestUri?.AbsolutePath == "/fhir/Observation")
-            {
-                return Task.FromResult(ObservationBundle(
-                    ("obs-bad-date", "final", "http://loinc.org", "11524-6", "not-a-date")));
-            }
+        var evidence = Evidence(
+            observations: [Observation("obs-bad-date", "final", "http://loinc.org", "11524-6", "not-a-date")]);
 
-            return Task.FromResult(ReferralCheckTestFactory.EmptyBundleResponse(req));
-        };
+        var evaluator = CreateEvaluator(evidence);
+        var result = await evaluator.EvaluateAsync("pat-bad-date", TestContext.Current.CancellationToken);
 
-        _factory.ChatHandler = (_, _, _) => Task.FromResult(LlmResponse(
-            ("ClinicalQuestion", true, "Question present."),
-            ("SymptomHistory", true, "History present."),
-            ("CurrentMedications", true, "No regular meds."),
-            ("RelevantDiagnostics", false, "No diagnostics in text.")));
-
-        var ct = TestContext.Current.CancellationToken;
-        var response = await _client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
-            {
-                patientId = "pat-bad-date",
-                referralText = "67yo exertional chest pain 3m. No regular meds. Question: evaluate CAD.",
-                correlationId = "corr-obs-bad-date"
-            },
-            ct);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var diag = doc.RootElement.GetProperty("criteria")[3];
-
-        Assert.Equal("Missing", diag.GetProperty("status").GetString());
-        Assert.Equal("None", diag.GetProperty("source").GetString());
+        Assert.False(result.IsDegraded);
+        Assert.Empty(result.SatisfiedCriteria);
     }
 
     [Fact]
-    public async Task PostCheckReferral_BothFhirCriteriaSatisfied_CallsFhirEndpointsAndReturnsComplete()
+    public async Task EvaluateAsync_BothQualifyingMedicationAndObservation_SatisfiesBothFromFhir()
     {
-        var requestedPaths = new List<string>();
-        var gate = new SemaphoreSlim(0, 2);
-        var arrived = 0;
+        var evidence = Evidence(
+            medications: [new MedicationStatementDto("med-1", "active")],
+            observations: [Observation("obs-1", "final", "http://loinc.org", "11524-6", FixedUtcNow.AddDays(-14).ToString("O"))]);
 
-        _factory.FhirHandler = async (req, ct) =>
-        {
-            lock (requestedPaths)
-            {
-                requestedPaths.Add(req.RequestUri!.PathAndQuery);
-            }
+        var evaluator = CreateEvaluator(evidence);
+        var result = await evaluator.EvaluateAsync("pat-active-meds-and-ecg", TestContext.Current.CancellationToken);
 
-            // Prove MedicationStatement and Observation execute concurrently via Task.WhenAll.
-            if (Interlocked.Increment(ref arrived) == 2)
-            {
-                gate.Release(2);
-            }
-
-            var bothArrived = await gate.WaitAsync(TimeSpan.FromSeconds(2), ct);
-            Assert.True(bothArrived, "Expected FHIR MedicationStatement and Observation requests to run in parallel.");
-
-            return req.RequestUri.AbsolutePath == "/fhir/MedicationStatement"
-                ? MedicationBundle(("med-1", "active", "Bisoprolol 5 mg daily"))
-                : ObservationBundle(("obs-1", "final", "http://loinc.org", "11524-6", _factory.UtcNow.AddDays(-14).ToString("O")));
-        };
-
-        _factory.ChatHandler = (_, _, _) => Task.FromResult(LlmResponse(
-            ("ClinicalQuestion", true, "Clear question."),
-            ("SymptomHistory", true, "Clear history.")));
-
-        var ct = TestContext.Current.CancellationToken;
-        var response = await _client.PostAsJsonAsync(
-            "/api/referrals/check",
-            new
-            {
-                patientId = "pat-active-meds-and-ecg",
-                referralText = "67yo man with 3m exertional chest pain. Question: rule out angina?",
-                correlationId = "corr-parallel-1"
-            },
-            ct);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(2, requestedPaths.Count);
-        Assert.Contains("/fhir/MedicationStatement?patient=pat-active-meds-and-ecg", requestedPaths);
-        Assert.Contains("/fhir/Observation?patient=pat-active-meds-and-ecg", requestedPaths);
-
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var root = doc.RootElement;
-        Assert.Equal("Complete", root.GetProperty("status").GetString());
-        Assert.Equal(0, root.GetProperty("missingCount").GetInt32());
-
-        var criteria = root.GetProperty("criteria").EnumerateArray().ToList();
-        Assert.Equal("ReferralText", criteria[0].GetProperty("source").GetString());
-        Assert.Equal("ReferralText", criteria[1].GetProperty("source").GetString());
-        Assert.Equal("Fhir", criteria[2].GetProperty("source").GetString());
-        Assert.Equal("Fhir", criteria[3].GetProperty("source").GetString());
+        Assert.False(result.IsDegraded);
+        Assert.Null(result.DegradedReason);
+        Assert.Equal(2, result.SatisfiedCriteria.Count);
+        Assert.Equal(EvidenceSource.Fhir, result.SatisfiedCriteria[CompletenessCriterion.CurrentMedications].Source);
+        Assert.Equal(EvidenceSource.Fhir, result.SatisfiedCriteria[CompletenessCriterion.RelevantDiagnostics].Source);
     }
 
-    private static HttpResponseMessage MedicationBundle(params (string Id, string Status, string Text)[] items)
+    [Fact]
+    public async Task EvaluateAsync_ObservationUnavailableWhileMedicationActive_PreservesMedicationAndDegrades()
     {
-        var payload = new
-        {
-            resourceType = "Bundle",
-            type = "searchset",
-            entry = items.Select(m => new
-            {
-                resource = new
-                {
-                    resourceType = "MedicationStatement",
-                    id = m.Id,
-                    status = m.Status,
-                    medicationCodeableConcept = new { text = m.Text }
-                }
-            }).ToArray()
-        };
+        var evidence = new FhirPatientEvidence(
+            Medications: new FhirEndpointOutcome<MedicationStatementDto>(
+                Succeeded: true,
+                [new MedicationStatementDto("med-1", "active")],
+                TimedOut: false),
+            Observations: new FhirEndpointOutcome<ObservationDto>(
+                Succeeded: false,
+                [],
+                TimedOut: false));
 
-        return ReferralCheckTestFactory.JsonResponse(payload);
+        var evaluator = CreateEvaluator(evidence);
+        var result = await evaluator.EvaluateAsync("pat-partial-obs-fail", TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsDegraded);
+        Assert.Contains("observation", result.DegradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("unavailable", result.DegradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(result.SatisfiedCriteria);
+        Assert.Equal(EvidenceSource.Fhir, result.SatisfiedCriteria[CompletenessCriterion.CurrentMedications].Source);
     }
 
-    private static HttpResponseMessage ObservationBundle(
-        params (string Id, string Status, string System, string Code, string EffectiveDateTime)[] items)
+    [Fact]
+    public async Task EvaluateAsync_MedicationTimedOutWhileObservationValid_PreservesObservationAndDegrades()
     {
-        var payload = new
-        {
-            resourceType = "Bundle",
-            type = "searchset",
-            entry = items.Select(o => new
-            {
-                resource = new
-                {
-                    resourceType = "Observation",
-                    id = o.Id,
-                    status = o.Status,
-                    code = new
-                    {
-                        coding = new[]
-                        {
-                            new
-                            {
-                                system = o.System,
-                                code = o.Code,
-                                display = "Test observation"
-                            }
-                        }
-                    },
-                    effectiveDateTime = o.EffectiveDateTime,
-                    valueString = "Normal"
-                }
-            }).ToArray()
-        };
+        var evidence = new FhirPatientEvidence(
+            Medications: new FhirEndpointOutcome<MedicationStatementDto>(
+                Succeeded: false,
+                [],
+                TimedOut: true),
+            Observations: new FhirEndpointOutcome<ObservationDto>(
+                Succeeded: true,
+                [Observation("obs-1", "final", "http://loinc.org", "11524-6", FixedUtcNow.AddDays(-10).ToString("O"))],
+                TimedOut: false));
 
-        return ReferralCheckTestFactory.JsonResponse(payload);
+        var evaluator = CreateEvaluator(evidence);
+        var result = await evaluator.EvaluateAsync("pat-partial-med-timeout", TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsDegraded);
+        Assert.Contains("medication", result.DegradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("timed out", result.DegradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(result.SatisfiedCriteria);
+        Assert.Equal(EvidenceSource.Fhir, result.SatisfiedCriteria[CompletenessCriterion.RelevantDiagnostics].Source);
     }
 
-    private static ChatResponse LlmResponse(params (string Criterion, bool Satisfied, string Reason)[] items)
+    [Theory]
+    [InlineData(false, false, "unavailable")]
+    [InlineData(true, true, "timed out")]
+    [InlineData(true, false, "unavailable")]
+    public async Task EvaluateAsync_BothEndpointsFail_ReturnsDegradedWithCombinedReason(
+        bool medsTimedOut,
+        bool obsTimedOut,
+        string expectedReasonFragment)
     {
-        var payload = new
-        {
-            criteria = items.Select(i => new
-            {
-                criterion = i.Criterion,
-                satisfied = i.Satisfied,
-                reason = i.Reason
-            }).ToArray()
-        };
+        var evidence = new FhirPatientEvidence(
+            Medications: new FhirEndpointOutcome<MedicationStatementDto>(false, [], medsTimedOut),
+            Observations: new FhirEndpointOutcome<ObservationDto>(false, [], obsTimedOut));
 
-        return new ChatResponse(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(payload)));
+        var evaluator = CreateEvaluator(evidence);
+        var result = await evaluator.EvaluateAsync("pat-full-fail", TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsDegraded);
+        Assert.Empty(result.SatisfiedCriteria);
+        Assert.Contains("medication and observation", result.DegradedReason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedReasonFragment, result.DegradedReason, StringComparison.OrdinalIgnoreCase);
     }
+
+    private static FhirCompletenessEvaluator CreateEvaluator(FhirPatientEvidence evidence)
+    {
+        var fhirClient = Substitute.For<IFhirClient>();
+        fhirClient.GetPatientEvidenceAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(evidence);
+
+        var timeProvider = Substitute.For<TimeProvider>();
+        timeProvider.GetUtcNow().Returns(FixedUtcNow);
+
+        return new FhirCompletenessEvaluator(fhirClient, timeProvider);
+    }
+
+    private static FhirPatientEvidence Evidence(
+        IReadOnlyList<MedicationStatementDto>? medications = null,
+        IReadOnlyList<ObservationDto>? observations = null) =>
+        new(
+            Medications: new FhirEndpointOutcome<MedicationStatementDto>(true, medications ?? [], false),
+            Observations: new FhirEndpointOutcome<ObservationDto>(true, observations ?? [], false));
+
+    private static ObservationDto Observation(
+        string id,
+        string status,
+        string system,
+        string code,
+        string effectiveDateTime) =>
+        new(
+            id,
+            status,
+            new ObservationCodeDto([new CodingDto(system, code)]),
+            effectiveDateTime);
 }
